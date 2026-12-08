@@ -8,7 +8,6 @@ description: >
 steps:
   - id: plan
     kind: agent
-    harness: claude
     prompt: plan.md
     output: artifacts/plan.md
 
@@ -35,7 +34,6 @@ steps:
 
   - id: review
     kind: agent
-    harness: claude
     prompt: review.md
     output: artifacts/review.md
 

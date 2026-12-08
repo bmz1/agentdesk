@@ -2,11 +2,17 @@ import { createFileRoute } from "@tanstack/react-router"
 import { type TicketTab, TicketDetail } from "@/features/ticket/ticket-detail"
 import { q } from "@/lib/queries"
 
-const TABS: ReadonlyArray<TicketTab> = ["overview", "agent", "workflow", "changes", "files", "checks", "history"]
+const TABS: ReadonlyArray<TicketTab> = ["overview", "agent", "workflow", "changes", "files"]
+
+const normalizeTab = (raw: unknown): TicketTab | undefined => {
+  if (raw === "checks") return "workflow"
+  if (raw === "history") return "overview"
+  return TABS.includes(raw as TicketTab) ? (raw as TicketTab) : undefined
+}
 
 export const Route = createFileRoute("/issues/$ticketId")({
   validateSearch: (s: Record<string, unknown>): { tab?: TicketTab; session?: string } => ({
-    tab: TABS.includes(s.tab as TicketTab) ? (s.tab as TicketTab) : undefined,
+    tab: normalizeTab(s.tab),
     session: typeof s.session === "string" ? s.session : undefined
   }),
   loader: ({ context, params }) => context.queryClient.ensureQueryData(q.ticket(params.ticketId)),

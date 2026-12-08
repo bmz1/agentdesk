@@ -1,7 +1,9 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { ChevronLeft, Trash2 } from "lucide-react"
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/dialog"
 import { Section, Spinner } from "@/components/ui/misc"
 import { ProjectForm } from "@/features/projects/project-form"
 import { api } from "@/lib/api"
@@ -15,6 +17,7 @@ function ProjectSettings() {
   const { projectId } = Route.useParams()
   const project = useQuery(q.project(projectId))
   const navigate = useNavigate()
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const del = useMutation({ mutationFn: () => api.deleteProject(projectId), onSuccess: () => navigate({ to: "/projects" }) })
   if (!project.data) return <Spinner />
   return (
@@ -33,7 +36,7 @@ function ProjectSettings() {
           <Section title="Danger zone">
             <div className="flex items-center justify-between text-xs">
               <span className="text-fg-muted">Remove the project from AgentDesk (the repository is untouched). Requires no tickets.</span>
-              <Button variant="danger" size="sm" onClick={() => confirm("Remove project?") && del.mutate()}>
+              <Button variant="danger" size="sm" onClick={() => setConfirmRemove(true)} disabled={del.isPending}>
                 <Trash2 /> Remove
               </Button>
             </div>
@@ -41,6 +44,15 @@ function ProjectSettings() {
           </Section>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title={`Remove ${project.data.name}?`}
+        description="The project is removed from AgentDesk; your git repository on disk is untouched."
+        confirmLabel="Remove project"
+        pending={del.isPending}
+        onConfirm={() => del.mutate()}
+      />
     </div>
   )
 }

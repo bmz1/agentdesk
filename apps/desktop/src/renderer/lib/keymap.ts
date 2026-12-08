@@ -11,12 +11,13 @@ export const SHORTCUTS = {
   newTicket: { keys: "c", label: "Create local ticket" },
   nextAttention: { keys: "mod+j", label: "Next agent that needs you" },
   goInbox: { keys: "mod+1", label: "Go to Inbox" },
-  goIssues: { keys: "mod+2", label: "Go to All issues" },
-  goAgents: { keys: "mod+3", label: "Go to My agents' work" },
+  goAgents: { keys: "mod+2", label: "Go to Agents" },
+  goIssues: { keys: "mod+3", label: "Go to Issues" },
   goWorkflows: { keys: "mod+4", label: "Go to Workflows" },
   goProjects: { keys: "mod+5", label: "Go to Projects" },
   goSettings: { keys: "mod+,", label: "Go to Settings" },
   toggleSidebar: { keys: "mod+b", label: "Toggle sidebar" },
+  toggleSplit: { keys: "mod+\\", label: "Toggle Chat + changes split" },
   approve: { keys: "mod+shift+a", label: "Allow pending tool call" },
   approveSession: { keys: "mod+shift+s", label: "Allow pending tool call for the session" },
   deny: { keys: "mod+shift+d", label: "Deny pending tool call" },
@@ -58,7 +59,14 @@ export const matchesChord = (
 /** Human label for a chord: "⌘⇧A" on macOS, "Ctrl+Shift+A" elsewhere. */
 export const formatChord = (keys: string, mac = isMac()) => {
   const chord = parseChord(keys)
-  const key = chord.key.length === 1 ? chord.key.toUpperCase() : chord.key[0]!.toUpperCase() + chord.key.slice(1)
+  const key =
+    chord.key === "enter"
+      ? mac
+        ? "↵"
+        : "Enter"
+      : chord.key.length === 1
+        ? chord.key.toUpperCase()
+        : chord.key[0]!.toUpperCase() + chord.key.slice(1)
   if (mac) return `${chord.mod ? "⌘" : ""}${chord.alt ? "⌥" : ""}${chord.shift ? "⇧" : ""}${key}`
   return [chord.mod && "Ctrl", chord.alt && "Alt", chord.shift && "Shift", key].filter(Boolean).join("+")
 }

@@ -1,6 +1,6 @@
-import type { HarnessId, HarnessModel, Priority, Ticket } from "@agentdesk/contracts"
+import type { HarnessId, HarnessModel, PermissionMode, Priority, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import {
   ArrowRight,
   Bot,
@@ -29,15 +29,17 @@ import {
 } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/dialog"
 import { Input, Select } from "@/components/ui/input"
 import { Tooltip } from "@/components/ui/misc"
+import { PERMISSION_MODES } from "@/features/projects/project-form"
 import { api } from "@/lib/api"
 import { bridge, openExternal } from "@/lib/connection"
 import { q } from "@/lib/queries"
 import { cn, relativeTime } from "@/lib/utils"
 import { RichText } from "../session/rich-text"
 import { ActivityTimeline } from "./activity-timeline"
-import { effortsFor } from "../session/model-picker"
+import { effortsFor, permissionLabel, usePermissionDefault } from "../session/model-picker"
 import type { TicketTab } from "./ticket-detail"
 
 type UpdateBody = Parameters<typeof api.updateTicket>[1]
@@ -45,6 +47,8 @@ type UpdateBody = Parameters<typeof api.updateTicket>[1]
 export const Overview = ({ ticket, onUpdate, onTab }: { ticket: Ticket; onUpdate: (b: UpdateBody) => void; onTab: (t: TicketTab) => void }) => {
   const editable = ticket.source === "local"
   const activity = useQuery(q.ticketActivity(ticket.id))
+  const [showAllActivity, setShowAllActivity] = useState(false)
+  const totalActivity = activity.data?.length ?? 0
 
   return (
     <div className="flex min-h-full">
@@ -96,15 +100,17 @@ export const Overview = ({ ticket, onUpdate, onTab }: { ticket: Ticket; onUpdate
           </Block>
 
           <Block
-            title="Recent activity"
+            title={showAllActivity ? `Activity (${totalActivity})` : "Recent activity"}
             action={
-              <button onClick={() => onTab("history")} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
-                View all <ArrowRight className="size-3" />
-              </button>
+              totalActivity > 5 ? (
+                <button onClick={() => setShowAllActivity((v) => !v)} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
+                  {showAllActivity ? "Show less" : `Show all (${totalActivity})`}
+                </button>
+              ) : undefined
             }
           >
             {activity.data?.length ? (
-              <ActivityTimeline events={activity.data.slice(0, 5)} />
+              <ActivityTimeline events={showAllActivity ? activity.data : activity.data.slice(0, 5)} groupByDay={showAllActivity} />
             ) : (
               <p className="text-sm text-fg-subtle">Nothing yet.</p>
             )}
@@ -263,14 +269,23 @@ const AgentCard = ({ ticket, onTab }: { ticket: Ticket; onTab: (t: TicketTab) =>
 
 const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBody) => void }) => {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const project = useQuery(q.project(ticket.projectId))
   const workspace = useQuery(q.ticketWorkspace(ticket.id))
   const workflows = useQuery(q.workflows())
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const del = useMutation({
     mutationFn: () => api.deleteTicket(ticket.id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["tickets"] })
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["tickets"] })
+      void qc.invalidateQueries({ queryKey: ["sessions"] })
+      if (ticket.tracked) void navigate({ to: "/projects/$projectId", params: { projectId: ticket.projectId } })
+      else void navigate({ to: "/agents" })
+    }
   })
   const defaultWorkflow = workflows.data?.find((w) => w.id === project.data?.defaultWorkflowId)
+  const effectiveHarness = ticket.harness ?? project.data?.defaultHarness
+  const permissionDefault = usePermissionDefault(project.data, effectiveHarness)
 
   return (
     <aside className="w-80 shrink-0 space-y-7 border-l bg-bg-subtle/50 px-5 py-6">
@@ -305,6 +320,20 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
           <>
             <ModelProps harness={ticket.harness ?? project.data.defaultHarness} value={ticket.model} onChange={(model) => onUpdate({ model })} />
             <EffortProp harness={ticket.harness ?? project.data.defaultHarness} model={ticket.model} value={ticket.effort} onChange={(effort) => onUpdate({ effort })} />
+            <Prop label="Permissions">
+              <Select
+                value={ticket.permissionMode ?? ""}
+                onChange={(e) => onUpdate({ permissionMode: (e.target.value || null) as PermissionMode | null })}
+                className={ghostSelect}
+              >
+                <option value="">{permissionDefault ? `Default · ${permissionLabel(permissionDefault, true)}` : "Project default"}</option>
+                {PERMISSION_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </Select>
+            </Prop>
           </>
         )}
         <Prop label="Workflow">
@@ -366,14 +395,23 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
         {ticket.source === "local" && (
           <button
             className="flex items-center gap-1 pt-2 text-fg-subtle hover:text-danger"
-            onClick={() => confirm("Delete this local ticket?") && del.mutate()}
+            onClick={() => setConfirmDelete(true)}
             disabled={del.isPending}
           >
-            <Trash2 className="size-3" /> Delete ticket
+            <Trash2 className="size-3" /> Delete {ticket.tracked ? "ticket" : "thread"}
           </button>
         )}
         {del.error && <p className="text-danger">{(del.error as Error).message}</p>}
       </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Delete this ${ticket.tracked ? "ticket" : "thread"}?`}
+        description="This permanently removes the local record and its session history from AgentDesk."
+        confirmLabel="Delete"
+        pending={del.isPending}
+        onConfirm={() => del.mutate()}
+      />
     </aside>
   )
 }

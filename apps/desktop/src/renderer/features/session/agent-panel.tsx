@@ -4,6 +4,7 @@ import { Bot, Play, Power, Wifi, WifiOff } from "lucide-react"
 import { useEffect, useState } from "react"
 import { HARNESS_LABELS, SessionStateBadge } from "@/components/status"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Select, Textarea } from "@/components/ui/input"
 import { EmptyState, Spinner, Tooltip } from "@/components/ui/misc"
 import { api } from "@/lib/api"
@@ -91,19 +92,17 @@ const SessionHeader = ({
           New session
         </Button>
       )}
-      {starting && (
-        <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 pt-24" onClick={() => setStarting(false)}>
-          <div className="w-[560px] rounded-lg border bg-bg-elevated" onClick={(e) => e.stopPropagation()}>
-            <StartSession
-              ticket={ticket}
-              onStarted={(s) => {
-                setStarting(false)
-                onSelect(s.id)
-              }}
-            />
-          </div>
-        </div>
-      )}
+      <Dialog open={starting} onOpenChange={setStarting}>
+        <DialogContent title="New agent session" description="Start another session on this ticket in its worktree.">
+          <StartSession
+            ticket={ticket}
+            onStarted={(s) => {
+              setStarting(false)
+              onSelect(s.id)
+            }}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -210,14 +209,14 @@ const SessionView = ({ session, ticket }: { session: AgentSession; ticket: Ticke
         onInterrupt={() => void api.interrupt(session.id)}
         running={session.state === "running"}
         meta={
-          <span className="flex min-w-0 items-center gap-1.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="shrink-0">{HARNESS_LABELS[session.harness]}</span>
             <ComposerModelPicker
               harness={session.harness}
               model={model}
               effort={effort}
-              // A new model has its own effort levels: start from its default.
-              onModel={(m) => setPicked({ model: m, effort: null })}
+              // A new model has its own effort levels: start from its default, keeping any picked permission mode.
+              onModel={(m) => setPicked((p) => ({ ...p, model: m, effort: null }))}
               onEffort={(e) => setPicked((p) => ({ ...p, effort: e }))}
               disabled={!live && !resumable}
             />

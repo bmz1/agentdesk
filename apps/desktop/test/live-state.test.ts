@@ -1,6 +1,7 @@
 import type { AgentSession } from "@agentdesk/contracts"
 import { afterEach, describe, expect, it } from "vitest"
 import { isSessionUnread, nextAttention, READ_BASELINE_KEY } from "../src/renderer/lib/agent-state"
+import { matchesPaletteQuery } from "../src/renderer/features/shell/command-palette"
 import { formatChord, matchesChord, SHORTCUTS } from "../src/renderer/lib/keymap"
 import { applyNotice, qk, queryClient } from "../src/renderer/lib/queries"
 
@@ -47,6 +48,15 @@ describe("keymap", () => {
     expect(formatChord("mod+shift+a", true)).toBe("⌘⇧A")
     expect(formatChord("mod+shift+a", false)).toBe("Ctrl+Shift+A")
     expect(formatChord("mod+,", true)).toBe("⌘,")
+    expect(formatChord("mod+enter", true)).toBe("⌘↵")
+    expect(formatChord("mod+enter", false)).toBe("Ctrl+Enter")
+  })
+
+  it("matches command palette queries across labels and keywords", () => {
+    expect(matchesPaletteQuery("", "Go to Settings")).toBe(true)
+    expect(matchesPaletteQuery("sett", "Go to Settings", "preferences")).toBe(true)
+    expect(matchesPaletteQuery("daemon", "Go to Settings", "preferences daemon")).toBe(true)
+    expect(matchesPaletteQuery("zzz", "Go to Settings", "preferences")).toBe(false)
   })
 
   it("binds every chord once", () => {

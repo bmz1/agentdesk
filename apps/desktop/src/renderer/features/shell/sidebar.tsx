@@ -12,7 +12,6 @@ import {
   Plus,
   Search,
   Settings,
-  Target,
   Workflow
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -53,21 +52,59 @@ export const Sidebar = () => {
   const toggleProject = useUi((s) => s.toggleProject)
 
   if (collapsed) {
+    const activeCount = activeSessions.data?.length ?? 0
     return (
-      <div className="flex w-12 flex-col items-center gap-1 border-r bg-bg-subtle pt-10">
-        <Button variant="ghost" size="icon" onClick={toggle} aria-label="Expand sidebar">
-          <ChevronsLeft className="rotate-180" />
-        </Button>
-        <Link to="/inbox" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
-          <Inbox />
-        </Link>
-        <Link to="/issues" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
-          <LayoutGrid />
-        </Link>
-        <Link to="/agents" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
-          <Bot />
-        </Link>
-      </div>
+      <aside className="flex w-12 shrink-0 flex-col items-center gap-1 border-r bg-bg-subtle pb-2 pt-10">
+        <Tooltip content={`Expand sidebar (${shortcutHint("toggleSidebar")})`}>
+          <Button variant="ghost" size="icon" onClick={toggle} aria-label="Expand sidebar">
+            <ChevronsLeft className="rotate-180" />
+          </Button>
+        </Tooltip>
+        <Tooltip content={`Search (${shortcutHint("palette")})`}>
+          <Button variant="ghost" size="icon" onClick={() => setCommandOpen(true)} aria-label="Search">
+            <Search />
+          </Button>
+        </Tooltip>
+        <Tooltip content={`New thread (${shortcutHint("newThread")})`}>
+          <Button variant="ghost" size="icon" onClick={() => openCreate(undefined, "thread")} aria-label={`New thread (${shortcutHint("newThread")})`} data-testid="new-ticket">
+            <Plus />
+          </Button>
+        </Tooltip>
+        <div className="my-1 h-px w-6 bg-border" />
+        <Tooltip content={`Inbox (${shortcutHint("goInbox")})`}>
+          <Link to="/inbox" className={cn(navItem, "relative w-8 justify-center px-0")} activeProps={active} aria-label="Inbox">
+            <Inbox />
+            {inboxCount > 0 && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-warning" />}
+          </Link>
+        </Tooltip>
+        <Tooltip content={`Agents (${shortcutHint("goAgents")})`}>
+          <Link to="/agents" className={cn(navItem, "relative w-8 justify-center px-0")} activeProps={active} aria-label="Agents">
+            <Bot />
+            {activeCount > 0 && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-accent" />}
+          </Link>
+        </Tooltip>
+        <Tooltip content={`Issues (${shortcutHint("goIssues")})`}>
+          <Link to="/issues" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active} aria-label="Issues">
+            <LayoutGrid />
+          </Link>
+        </Tooltip>
+        <Tooltip content={`Workflows (${shortcutHint("goWorkflows")})`}>
+          <Link to="/workflows" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active} aria-label="Workflows">
+            <Workflow />
+          </Link>
+        </Tooltip>
+        <Tooltip content={`Projects (${shortcutHint("goProjects")})`}>
+          <Link to="/projects" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active} aria-label="Projects">
+            <FolderGit2 />
+          </Link>
+        </Tooltip>
+        <div className="mt-auto" />
+        <Tooltip content={`Settings (${shortcutHint("goSettings")})`}>
+          <Link to="/settings" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active} aria-label="Settings">
+            <Settings />
+          </Link>
+        </Tooltip>
+      </aside>
     )
   }
 
@@ -91,9 +128,6 @@ export const Sidebar = () => {
             <span className="ml-auto rounded bg-warning/20 px-1.5 text-[11px] font-medium text-warning">{inboxCount}</span>
           )}
         </Link>
-        <Link to="/my-issues" className={navItem} activeProps={active}>
-          <Target /> My issues
-        </Link>
         <Link to="/agents" className={navItem} activeProps={active}>
           <Bot /> Agents
           {(activeSessions.data?.length ?? 0) > 0 && (
@@ -101,7 +135,7 @@ export const Sidebar = () => {
           )}
         </Link>
         <Link to="/issues" className={navItem} activeProps={active} activeOptions={{ includeSearch: false }}>
-          <LayoutGrid /> All issues
+          <LayoutGrid /> Issues
         </Link>
 
         <div className="mt-4 flex items-center justify-between px-2 pb-1">
@@ -177,8 +211,10 @@ export const Sidebar = () => {
           </span>
         </div>
         {info.data && !info.data.persistent && (
-          <Tooltip content="The daemon runs as a background process, not a login service. Agent work continues when this window closes, but stops if the daemon is killed, you log out or reboot. Install the launch agent from Settings for persistence.">
-            <div className="mt-1 cursor-help text-warning">Background daemon · not persistent</div>
+          <Tooltip content="The daemon runs as a background process, not a login service. Agent work continues when this window closes, but stops if the daemon is killed, you log out or reboot. Click for setup instructions in Settings → Daemon.">
+            <Link to="/settings" search={{ section: "daemon" }} className="mt-1 block text-warning hover:underline">
+              Background daemon · not persistent
+            </Link>
           </Tooltip>
         )}
       </div>

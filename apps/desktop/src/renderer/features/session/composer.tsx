@@ -183,7 +183,7 @@ export const Composer = ({
               e.target.value = ""
             }}
           />
-          <InputGroupText className="min-w-0 truncate text-xs font-normal text-fg-subtle">{meta}</InputGroupText>
+          <InputGroupText className="min-w-0 flex-1 text-xs font-normal text-fg-subtle">{meta}</InputGroupText>
           <div className="ml-auto flex items-center gap-1.5">
             {running && onInterrupt && (
               <InputGroupButton type="button" size="icon-sm" variant="outline" aria-label="Interrupt the agent" title={`Interrupt (${shortcutHint("interrupt")})`} onClick={onInterrupt}>

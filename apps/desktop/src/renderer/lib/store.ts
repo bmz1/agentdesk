@@ -9,6 +9,7 @@ export interface ViewPreferences {
   source?: string
   harness?: string
   attention?: boolean
+  pinned?: boolean
 }
 
 export interface ReviewComment {

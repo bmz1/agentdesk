@@ -90,45 +90,47 @@ export const Transcript = ({ items, plan, working, onDecide, deciding, hasEarlie
   const showWorking = working && !pending && !(last?.kind === "assistant" && last.streaming)
 
   return (
-    <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-      <MessageScroller className="flex-1">
-        <MessageScrollerViewport data-testid="transcript">
-          {plan && plan.length > 0 && <PlanChecklist items={plan} />}
-          <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 px-6 py-6">
-            {hasEarlier && onLoadEarlier && (
-              <Button variant="ghost" size="sm" className="self-center text-xs text-muted-foreground" onClick={onLoadEarlier} disabled={loadingEarlier} data-testid="load-earlier">
-                {loadingEarlier ? <LoaderCircle className="animate-spin" /> : null}
-                Load earlier messages
-              </Button>
-            )}
-            {exchanges.map((x) => (
-              <MessageScrollerItem key={x.key} messageId={x.key} scrollAnchor={x.kind === "user"}>
-                {x.kind === "user" ? <UserMessage item={x.item} /> : <AgentMessage items={x.items} />}
-              </MessageScrollerItem>
-            ))}
-            {showWorking && (
-              <MessageScrollerItem messageId="working">
-                <Trace>
-                  <TraceLine status="running">
-                    <TraceIcon>
-                      <LoaderCircle className="animate-spin" />
-                    </TraceIcon>
-                    <TraceTitle>Working</TraceTitle>
-                  </TraceLine>
-                </Trace>
-              </MessageScrollerItem>
-            )}
-          </MessageScrollerContent>
-          {pending &&
-            (pending.question ? (
-              <PendingQuestion key={pending.approvalId} item={pending} questions={pending.question} onDecide={onDecide} deciding={deciding === pending.approvalId} />
-            ) : (
-              <PendingApproval item={pending} onDecide={onDecide} deciding={deciding === pending.approvalId} />
-            ))}
-        </MessageScrollerViewport>
-        <MessageScrollerButton className="bottom-4" />
-      </MessageScroller>
-    </MessageScrollerProvider>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+        <MessageScroller className="min-h-0 flex-1">
+          <MessageScrollerViewport data-testid="transcript">
+            {plan && plan.length > 0 && <PlanChecklist items={plan} />}
+            <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-6 px-6 py-6">
+              {hasEarlier && onLoadEarlier && (
+                <Button variant="ghost" size="sm" className="self-center text-xs text-muted-foreground" onClick={onLoadEarlier} disabled={loadingEarlier} data-testid="load-earlier">
+                  {loadingEarlier ? <LoaderCircle className="animate-spin" /> : null}
+                  Load earlier messages
+                </Button>
+              )}
+              {exchanges.map((x) => (
+                <MessageScrollerItem key={x.key} messageId={x.key} scrollAnchor={x.kind === "user"}>
+                  {x.kind === "user" ? <UserMessage item={x.item} /> : <AgentMessage items={x.items} />}
+                </MessageScrollerItem>
+              ))}
+              {showWorking && (
+                <MessageScrollerItem messageId="working">
+                  <Trace>
+                    <TraceLine status="running">
+                      <TraceIcon>
+                        <LoaderCircle className="animate-spin" />
+                      </TraceIcon>
+                      <TraceTitle>Working</TraceTitle>
+                    </TraceLine>
+                  </Trace>
+                </MessageScrollerItem>
+              )}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          <MessageScrollerButton className="bottom-4" />
+        </MessageScroller>
+      </MessageScrollerProvider>
+      {pending &&
+        (pending.question ? (
+          <PendingQuestion key={pending.approvalId} item={pending} questions={pending.question} onDecide={onDecide} deciding={deciding === pending.approvalId} />
+        ) : (
+          <PendingApproval item={pending} onDecide={onDecide} deciding={deciding === pending.approvalId} />
+        ))}
+    </div>
   )
 }
 
@@ -325,9 +327,9 @@ const PendingApproval = ({
 }) => {
   const details = item.details as { input?: unknown } | undefined
   return (
-    <div className="sticky bottom-2 isolate z-20 mx-auto w-full max-w-3xl px-6 pt-2">
+    <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-2 pt-1">
       <div
-        className="w-full rounded-2xl border border-warning/40 bg-bg-elevated p-4 text-sm shadow-lg ring-1 ring-foreground/5"
+        className="max-h-[45vh] w-full overflow-y-auto rounded-2xl border border-warning/40 bg-bg-elevated p-4 text-sm shadow-lg ring-1 ring-foreground/5"
         data-testid="approval-card"
       >
         <div className="flex items-start gap-3">
@@ -395,8 +397,8 @@ const PendingQuestion = ({
       return { ...p, [q.id]: current.includes(label) ? current.filter((l) => l !== label) : [...current, label] }
     })
   return (
-    <div className="sticky bottom-2 isolate z-20 mx-auto w-full max-w-3xl px-6 pt-2">
-      <div className="w-full rounded-2xl border border-primary/40 bg-bg-elevated p-4 text-sm shadow-lg ring-1 ring-foreground/5" data-testid="question-card">
+    <div className="mx-auto w-full max-w-3xl shrink-0 px-6 pb-2 pt-1">
+      <div className="max-h-[50vh] w-full overflow-y-auto rounded-2xl border border-primary/40 bg-bg-elevated p-4 text-sm shadow-lg ring-1 ring-foreground/5" data-testid="question-card">
         <div className="mb-3 flex items-center gap-2 font-medium">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
             <CircleHelp className="size-4" />
@@ -412,7 +414,7 @@ const PendingQuestion = ({
                 {q.multiSelect && <span className="ml-1 text-xs text-fg-subtle">(choose any)</span>}
               </legend>
               {q.options.length > 0 && (
-                <div className="flex flex-wrap gap-2">
+                <div className={cn("flex flex-wrap gap-2", q.options.some((o) => o.description) && "grid grid-cols-1 gap-2 sm:grid-cols-2")}>
                   {q.options.map((o) => {
                     const on = (picked[q.id] ?? []).includes(o.label)
                     return (
@@ -423,10 +425,18 @@ const PendingQuestion = ({
                         aria-pressed={on}
                         title={o.description}
                         onClick={() => toggle(q, o.label)}
+                        className={cn(o.description && "h-auto flex-col items-start gap-0.5 px-3 py-2 text-left whitespace-normal")}
                         data-testid="question-option"
                       >
-                        {on && <Check />}
-                        {o.label}
+                        <span className="flex items-center gap-1.5 font-medium">
+                          {on && <Check className="size-3.5 shrink-0" />}
+                          {o.label}
+                        </span>
+                        {o.description && (
+                          <span className={cn("text-[11px] font-normal leading-snug", on ? "opacity-85" : "text-fg-muted")}>
+                            {o.description}
+                          </span>
+                        )}
                       </Button>
                     )
                   })}

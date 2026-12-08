@@ -302,6 +302,14 @@ export const ChecksTab = ({ ticket }: { ticket: Ticket }) => {
   const runs = useQuery(q.ticketRuns(ticket.id))
   const runId = runs.data?.[0]?.id
   const run = useQuery({ ...q.run(runId ?? ""), enabled: !!runId })
+  const qc = useQueryClient()
+  const retry = useMutation({
+    mutationFn: () => api.retryStep(runId!),
+    onSettled: () => {
+      if (runId) void qc.invalidateQueries({ queryKey: qk.run(runId) })
+      void qc.invalidateQueries({ queryKey: qk.ticketRuns(ticket.id) })
+    }
+  })
   const checks = (run.data?.artifacts ?? []).filter((a) => a.type === "check")
   if (!runId) return <EmptyState icon={<Terminal />} title="No checks yet">Command steps of workflow runs report here.</EmptyState>
   return (
@@ -320,9 +328,10 @@ export const ChecksTab = ({ ticket }: { ticket: Ticket }) => {
           </div>
         )
       })}
+      {retry.error && <p role="alert" className="text-xs text-danger">{(retry.error as Error).message}</p>}
       {run.data?.status === "failed" && (
-        <Button size="sm" onClick={() => void api.retryStep(runId)}>
-          <RotateCcw /> Retry failed step
+        <Button size="sm" disabled={retry.isPending} onClick={() => retry.mutate()}>
+          {retry.isPending ? <Spinner /> : <RotateCcw />} Retry failed step
         </Button>
       )}
     </div>

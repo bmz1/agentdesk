@@ -2,6 +2,7 @@ import { X } from "lucide-react"
 import { Dialog as D } from "radix-ui"
 import type * as React from "react"
 import { cn } from "@/lib/utils"
+import { Button } from "./button"
 
 export const Dialog = D.Root
 export const DialogTrigger = D.Trigger
@@ -39,4 +40,48 @@ export const DialogContent = ({
       {children}
     </D.Content>
   </D.Portal>
+)
+
+/** Accessible replacement for blocking window.confirm() prompts. */
+export const ConfirmDialog = ({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
+  variant = "danger",
+  pending,
+  onConfirm
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  description?: string
+  confirmLabel?: string
+  cancelLabel?: string
+  variant?: "danger" | "default"
+  pending?: boolean
+  onConfirm: () => void
+}) => (
+  <Dialog open={open} onOpenChange={(o) => !pending && onOpenChange(o)}>
+    <DialogContent title={title} description={description} className="w-[420px]">
+      <div className="flex justify-end gap-2 p-4">
+        <Button type="button" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+          {cancelLabel}
+        </Button>
+        <Button
+          type="button"
+          variant={variant}
+          disabled={pending}
+          onClick={() => {
+            onOpenChange(false)
+            onConfirm()
+          }}
+        >
+          {confirmLabel}
+        </Button>
+      </div>
+    </DialogContent>
+  </Dialog>
 )

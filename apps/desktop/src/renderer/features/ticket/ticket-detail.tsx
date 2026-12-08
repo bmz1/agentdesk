@@ -1,25 +1,24 @@
 import type { BoardStatus, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { Bot, CheckSquare, ChevronLeft, FileDiff, FolderGit2, FolderTree, GitBranch, GitBranchPlus, History, Info, KanbanSquare, MessagesSquare, Pin, PinOff, Columns2 } from "lucide-react"
+import { Bot, ChevronLeft, Columns2, FileDiff, FolderTree, GitBranch, GitBranchPlus, Info, KanbanSquare, MessagesSquare, Pin, PinOff } from "lucide-react"
+import { toast } from "sonner"
 import { BOARD_COLUMNS, RunStatusBadge, SourceBadge } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
 import { EmptyState, Spinner, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc"
 import { api } from "@/lib/api"
+import { shortcutHint, useShortcut } from "@/lib/keymap"
 import { q, qk } from "@/lib/queries"
-import { ReviewChanges } from "../diff/review-changes"
-import { AgentWorkspace } from "../session/agent-workspace"
 import { useUi } from "@/lib/store"
+import { ReviewChanges } from "../diff/review-changes"
 import { FileBrowser } from "../files/file-browser"
 import { AgentPanel } from "../session/agent-panel"
-import { ChecksTab, WorkflowTab } from "../workflow/workflow-tab"
-import { ActivityTimeline } from "./activity-timeline"
+import { AgentWorkspace } from "../session/agent-workspace"
+import { WorkflowTab } from "../workflow/workflow-tab"
 import { Overview } from "./overview"
-import { toast } from "sonner"
 
-export type TicketTab = "overview" | "agent" | "workflow" | "changes" | "files" | "checks" | "history"
-
+export type TicketTab = "overview" | "agent" | "workflow" | "changes" | "files"
 
 export const TicketDetail = ({
   ticketId,
@@ -54,6 +53,14 @@ export const TicketDetail = ({
     onSettled: () => qc.invalidateQueries({ queryKey: ["tickets"] })
   })
 
+  const split = !!layout?.split
+  const toggleSplit = () => {
+    const next = !split
+    setLayout(ticketId, { split: next, width: layout?.width ?? 50 })
+    if (next && tab !== "agent") onTab("agent")
+  }
+  useShortcut("toggleSplit", toggleSplit, !!ticket.data)
+
   if (ticket.isLoading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -63,7 +70,12 @@ export const TicketDetail = ({
   }
   if (!ticket.data) return <EmptyState title="Ticket not found" />
   const t = ticket.data
-  const split = !!layout?.split
+  const showWorkflowTab = t.tracked || !!t.latestRun || tab === "workflow"
+  const handleTabChange = (next: TicketTab) => {
+    // Clicking Changes directly exits split mode so Agent and Changes never show identical panes.
+    if (next === "changes" && split) setLayout(ticketId, { split: false, width: layout?.width ?? 50 })
+    onTab(next)
+  }
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -77,10 +89,16 @@ export const TicketDetail = ({
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" data-testid="ticket-heading">
           {t.title}
         </h1>
-        <Button size="sm" variant={split ? "secondary" : "ghost"} aria-pressed={split} onClick={() => {
-          setLayout(ticketId, { split: !split, width: layout?.width ?? 50 })
-          if (tab !== "agent" && tab !== "changes") onTab("agent")
-        }} data-testid="toggle-agent-split"><Columns2 /> Chat + changes</Button>
+        <Button
+          size="sm"
+          variant={split ? "secondary" : "ghost"}
+          aria-pressed={split}
+          title={`Toggle Chat + changes (${shortcutHint("toggleSplit")})`}
+          onClick={toggleSplit}
+          data-testid="toggle-agent-split"
+        >
+          <Columns2 /> Chat + changes
+        </Button>
         {workspace.data?.cleanupState === "active" && <WorkspaceIndicator branch={workspace.data.branch} />}
         {t.tracked ? (
           <Select
@@ -105,11 +123,11 @@ export const TicketDetail = ({
             </Button>
           </>
         )}
-        <Button variant="ghost" size="icon" onClick={() => update.mutate({ pinned: !t.pinned })} title={t.pinned ? "Unpin" : "Pin to My issues"}>
+        <Button variant="ghost" size="icon" onClick={() => update.mutate({ pinned: !t.pinned })} title={t.pinned ? "Unpin" : "Pin to Issues"}>
           {t.pinned ? <PinOff /> : <Pin />}
         </Button>
       </header>
-      <Tabs value={tab} onValueChange={(v) => onTab(v as TicketTab)} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={tab} onValueChange={(v) => handleTabChange(v as TicketTab)} className="flex min-h-0 flex-1 flex-col">
         <TabsList>
           <TabsTrigger value="overview">
             <Info /> Overview
@@ -118,24 +136,20 @@ export const TicketDetail = ({
             <Bot /> Agent
             {t.latestRun?.needsInput && <span className="size-1.5 rounded-full bg-warning" />}
           </TabsTrigger>
-          <TabsTrigger value="workflow" data-testid="tab-workflow">
-            <GitBranchPlus /> Workflow
-          </TabsTrigger>
+          {showWorkflowTab && (
+            <TabsTrigger value="workflow" data-testid="tab-workflow">
+              <GitBranchPlus /> Workflow
+            </TabsTrigger>
+          )}
           <TabsTrigger value="changes" data-testid="tab-changes">
             <FileDiff /> Changes
           </TabsTrigger>
           <TabsTrigger value="files" data-testid="tab-files">
             <FolderTree /> Files
           </TabsTrigger>
-          <TabsTrigger value="checks">
-            <CheckSquare /> Checks
-          </TabsTrigger>
-          <TabsTrigger value="history">
-            <History /> History
-          </TabsTrigger>
         </TabsList>
         <TabsContent value="overview" className="min-h-0 flex-1 overflow-y-auto">
-          <Overview ticket={t} onUpdate={(b) => update.mutate(b)} onTab={onTab} />
+          <Overview ticket={t} onUpdate={(b) => update.mutate(b)} onTab={handleTabChange} />
         </TabsContent>
         <TabsContent value="agent" className="min-h-0 flex-1">
           {split ? <AgentWorkspace key={t.id} ticket={t} sessionId={sessionId} onSelectSession={onSession} /> :
@@ -144,62 +158,13 @@ export const TicketDetail = ({
         <TabsContent value="workflow" className="min-h-0 flex-1 overflow-y-auto">
           <WorkflowTab ticket={t} />
         </TabsContent>
-        <TabsContent value="checks" className="min-h-0 flex-1 overflow-y-auto">
-          <ChecksTab ticket={t} />
-        </TabsContent>
         <TabsContent value="changes" className="min-h-0 flex-1 overflow-y-auto">
-          {split ? <AgentWorkspace key={t.id} ticket={t} sessionId={sessionId} onSelectSession={onSession} /> :
-            <Changes ticket={t} onSelectSession={onSession} />}
+          <ReviewChanges ticket={t} onSelectSession={onSession} />
         </TabsContent>
         <TabsContent value="files" className="min-h-0 flex-1">
-          <FileBrowser ticketId={t.id} onShowChanges={() => onTab("changes")} />
-        </TabsContent>
-        <TabsContent value="history" className="min-h-0 flex-1 overflow-y-auto">
-          <HistoryTab ticketId={t.id} />
+          <FileBrowser ticketId={t.id} onShowChanges={() => handleTabChange("changes")} />
         </TabsContent>
       </Tabs>
-    </div>
-  )
-}
-
-const Changes = ({ ticket, onSelectSession }: { ticket: Ticket; onSelectSession: (id: string) => void }) => {
-  const ticketId = ticket.id
-  const workspace = useQuery(q.ticketWorkspace(ticketId))
-  const qc = useQueryClient()
-  const cleanup = useMutation({
-    mutationFn: (force: boolean) => api.cleanupWorkspace(workspace.data!.id, force),
-    onSettled: () => qc.invalidateQueries({ queryKey: qk.ticketWorkspace(ticketId) })
-  })
-  return (
-    <div className="space-y-3 p-4">
-      {workspace.data && (
-        <div className="flex items-center gap-2 text-xs text-fg-muted">
-          <FolderGit2 className="size-3.5" />
-          <span className="font-mono">{workspace.data.path}</span>
-          <div className="flex-1" />
-          <Button size="sm" variant="secondary" onClick={() => cleanup.mutate(false)} disabled={cleanup.isPending}>
-            Remove worktree
-          </Button>
-        </div>
-      )}
-      {cleanup.error && (
-        <div className="flex items-center gap-2 text-xs text-warning">
-          {(cleanup.error as Error).message}
-          <Button size="sm" variant="danger" onClick={() => confirm("Discard uncommitted changes and remove the worktree?") && cleanup.mutate(true)}>
-            Force remove
-          </Button>
-        </div>
-      )}
-      <ReviewChanges ticket={ticket} onSelectSession={onSelectSession} />
-    </div>
-  )
-}
-
-const HistoryTab = ({ ticketId }: { ticketId: string }) => {
-  const activity = useQuery(q.ticketActivity(ticketId))
-  return (
-    <div className="mx-auto w-full max-w-3xl px-8 py-8">
-      {activity.data ? <ActivityTimeline events={activity.data} groupByDay /> : <Spinner />}
     </div>
   )
 }

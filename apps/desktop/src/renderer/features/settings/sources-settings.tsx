@@ -4,6 +4,7 @@ import { CheckCircle2, Plus, RefreshCw, Trash2, XCircle } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/dialog"
 import { Field, Input, Select, Textarea } from "@/components/ui/input"
 import { Section, Spinner } from "@/components/ui/misc"
 import { api } from "@/lib/api"
@@ -56,6 +57,7 @@ const ConnectionRow = ({ c, source }: { c: SourceConnection; source: SourceDescr
   const toggle = useMutation({ mutationFn: () => api.updateSourceConnection(c.id, { enabled: !c.enabled }), onSettled: invalidate })
   const del = useMutation({ mutationFn: () => api.deleteSourceConnection(c.id), onSettled: invalidate })
   const [token, setToken] = useState("")
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const saveToken = useMutation({
     mutationFn: () => api.updateSourceConnection(c.id, { token }),
     onSuccess: () => setToken(""),
@@ -83,7 +85,7 @@ const ConnectionRow = ({ c, source }: { c: SourceConnection; source: SourceDescr
         <Button size="sm" variant="ghost" onClick={() => toggle.mutate()}>
           {c.enabled ? "Pause" : "Resume"}
         </Button>
-        <Button size="icon" variant="ghost" onClick={() => confirm("Remove connection? Imported tickets are kept.") && del.mutate()}>
+        <Button size="icon" variant="ghost" onClick={() => setConfirmRemove(true)} aria-label="Remove connection">
           <Trash2 />
         </Button>
       </div>
@@ -126,6 +128,15 @@ const ConnectionRow = ({ c, source }: { c: SourceConnection; source: SourceDescr
         </p>
       )}
       {(sync.error || saveToken.error) && <p className="mt-2 text-danger">{((sync.error ?? saveToken.error) as Error).message}</p>}
+      <ConfirmDialog
+        open={confirmRemove}
+        onOpenChange={setConfirmRemove}
+        title={`Remove ${c.name}?`}
+        description="The connection and its stored credentials will be removed. Already imported tickets are kept."
+        confirmLabel="Remove connection"
+        pending={del.isPending}
+        onConfirm={() => del.mutate()}
+      />
     </div>
   )
 }
@@ -147,6 +158,7 @@ const NewConnection = ({ sources, onDone }: { sources: ReadonlyArray<SourceDescr
   const [name, setName] = useState("")
   const [projectId, setProjectId] = useState("")
   const [token, setToken] = useState("")
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [pollMinutes, setPollMinutes] = useState(5)
   const [settings, setSettings] = useState<Record<string, string>>({})
   useEffect(() => {
@@ -203,13 +215,17 @@ const NewConnection = ({ sources, onDone }: { sources: ReadonlyArray<SourceDescr
       )}
       <div className="grid grid-cols-2 gap-2">
         <Field label="Import into project">
-          <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            {(projects.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
+          {projects.data?.length === 0 ? (
+            <p className="py-1.5 text-xs text-warning">Register a project first in Projects.</p>
+          ) : (
+            <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              {(projects.data ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+          )}
         </Field>
         <Field label="Poll interval (minutes)">
           <Input type="number" min={1} value={pollMinutes} onChange={(e) => setPollMinutes(Math.max(1, Number(e.target.value)))} />
@@ -220,7 +236,7 @@ const NewConnection = ({ sources, onDone }: { sources: ReadonlyArray<SourceDescr
         <Button type="button" variant="ghost" onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!name || missingRequired || (source?.credential.required && !token) || create.isPending} data-testid="source-create">
+        <Button type="submit" disabled={!name || !projects.data?.length || missingRequired || (source?.credential.required && !token) || create.isPending} data-testid="source-create">
           {create.isPending && <Spinner />} Add connection
         </Button>
       </div>

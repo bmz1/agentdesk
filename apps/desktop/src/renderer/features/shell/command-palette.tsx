@@ -10,6 +10,12 @@ import { q } from "@/lib/queries"
 import { useUi } from "@/lib/store"
 import { useJumpToAttention } from "./global-shortcuts"
 
+export const matchesPaletteQuery = (query: string, ...fields: ReadonlyArray<string | undefined>) => {
+  const term = query.trim().toLowerCase()
+  if (!term) return true
+  return fields.some((f) => f?.toLowerCase().includes(term))
+}
+
 export const CommandPalette = () => {
   const open = useUi((s) => s.commandOpen)
   const setOpen = useUi((s) => s.setCommandOpen)
@@ -20,12 +26,34 @@ export const CommandPalette = () => {
   const tickets = useQuery({ ...q.tickets({ q: search.trim() || undefined }), enabled: open })
   const projects = useQuery({ ...q.projects(), enabled: open })
 
-
   const go = (fn: () => void) => {
     setOpen(false)
     setSearch("")
     fn()
   }
+
+  const actions: ReadonlyArray<{
+    id: string
+    label: string
+    keywords?: string
+    icon: React.ReactNode
+    shortcut?: ShortcutId
+    run: () => void
+  }> = [
+    { id: "new-thread", label: "New thread", keywords: "chat ask start agent", icon: <MessageSquarePlus />, shortcut: "newThread", run: () => openCreate(undefined, "thread") },
+    { id: "new-ticket", label: "Create local ticket", keywords: "issue task board", icon: <Plus />, shortcut: "newTicket", run: () => openCreate() },
+    { id: "next-attention", label: "Next agent that needs you", keywords: "approval unread jump", icon: <BellRing />, shortcut: "nextAttention", run: () => void jump() },
+    { id: "go-inbox", label: "Go to Inbox", keywords: "notifications approvals", icon: <Inbox />, shortcut: "goInbox", run: () => navigate({ to: "/inbox" }) },
+    { id: "go-agents", label: "Go to Agents", keywords: "sessions running work", icon: <Bot />, shortcut: "goAgents", run: () => navigate({ to: "/agents" }) },
+    { id: "go-issues", label: "Go to Issues", keywords: "all issues tickets board", icon: <LayoutGrid />, shortcut: "goIssues", run: () => navigate({ to: "/issues" }) },
+    { id: "go-workflows", label: "Go to Workflows", keywords: "yaml automation", icon: <Workflow />, shortcut: "goWorkflows", run: () => navigate({ to: "/workflows" }) },
+    { id: "go-projects", label: "Go to Projects", keywords: "repositories repos", icon: <FolderGit2 />, shortcut: "goProjects", run: () => navigate({ to: "/projects" }) },
+    { id: "go-settings", label: "Go to Settings", keywords: "preferences theme harnesses daemon sources", icon: <Settings />, shortcut: "goSettings", run: () => navigate({ to: "/settings" }) },
+    { id: "toggle-sidebar", label: "Toggle sidebar", keywords: "navigation collapse expand", icon: <PanelLeft />, shortcut: "toggleSidebar", run: () => useUi.getState().toggleSidebar() }
+  ]
+
+  const matchingActions = actions.filter((a) => matchesPaletteQuery(search, a.label, a.keywords))
+  const matchingProjects = (projects.data ?? []).filter((p) => matchesPaletteQuery(search, p.name, p.key, p.repoPath))
 
   return (
     <D.Root open={open} onOpenChange={setOpen}>
@@ -43,38 +71,13 @@ export const CommandPalette = () => {
             />
             <Command.List className="max-h-[400px] overflow-y-auto p-1.5 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:text-fg-subtle">
               <Command.Empty className="px-3 py-6 text-center text-xs text-fg-subtle">No results</Command.Empty>
-              {!search && (
+              {matchingActions.length > 0 && (
                 <Command.Group heading="Actions">
-                  <Item onSelect={() => go(() => openCreate(undefined, "thread"))} icon={<MessageSquarePlus />} shortcut="newThread">
-                    New thread
-                  </Item>
-                  <Item onSelect={() => go(() => openCreate())} icon={<Plus />} shortcut="newTicket">
-                    Create local ticket
-                  </Item>
-                  <Item onSelect={() => go(() => void jump())} icon={<BellRing />} shortcut="nextAttention">
-                    Next agent that needs you
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/inbox" }))} icon={<Inbox />} shortcut="goInbox">
-                    Go to Inbox
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/issues" }))} icon={<LayoutGrid />} shortcut="goIssues">
-                    Go to All issues
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/agents" }))} icon={<Bot />} shortcut="goAgents">
-                    Go to My agents' work
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/workflows" }))} icon={<Workflow />} shortcut="goWorkflows">
-                    Go to Workflows
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/projects" }))} icon={<FolderGit2 />} shortcut="goProjects">
-                    Go to Projects
-                  </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/settings" }))} icon={<Settings />} shortcut="goSettings">
-                    Go to Settings
-                  </Item>
-                  <Item onSelect={() => go(() => useUi.getState().toggleSidebar())} icon={<PanelLeft />} shortcut="toggleSidebar">
-                    Toggle sidebar
-                  </Item>
+                  {matchingActions.map((a) => (
+                    <Item key={a.id} value={a.id} onSelect={() => go(a.run)} icon={a.icon} shortcut={a.shortcut}>
+                      {a.label}
+                    </Item>
+                  ))}
                 </Command.Group>
               )}
               {(tickets.data?.length ?? 0) > 0 && (
@@ -92,16 +95,17 @@ export const CommandPalette = () => {
                   ))}
                 </Command.Group>
               )}
-              {!search && (projects.data?.length ?? 0) > 0 && (
+              {matchingProjects.length > 0 && (
                 <Command.Group heading="Projects">
-                  {projects.data!.map((p) => (
+                  {matchingProjects.map((p) => (
                     <Item
                       key={p.id}
                       value={`project-${p.id}`}
                       onSelect={() => go(() => navigate({ to: "/projects/$projectId", params: { projectId: p.id } }))}
                       icon={<FolderGit2 />}
                     >
-                      {p.name}
+                      <span>{p.name}</span>
+                      <span className="ml-auto font-mono text-[10px] text-fg-subtle">{p.key}</span>
                     </Item>
                   ))}
                 </Command.Group>

@@ -10,6 +10,7 @@ import { Spinner } from "@/components/ui/misc"
 import { modeCaveat, PERMISSION_MODES } from "@/features/projects/project-form"
 import { modelLabel, permissionLabel, useHarnessOptions, usePermissionDefault } from "@/features/session/model-picker"
 import { api } from "@/lib/api"
+import { formatChord } from "@/lib/keymap"
 import { q } from "@/lib/queries"
 import { useUi } from "@/lib/store"
 import { cn } from "@/lib/utils"
@@ -85,6 +86,27 @@ export const CreateTicketDialog = () => {
   })
   const busy = create.isPending
   const locked = busy || !!created
+  const submitKey = formatChord("mod+enter")
+  const resetDraft = () => {
+    setTitle("")
+    setDescription("")
+    setAcceptance("")
+    setPriority("none")
+    setHarness("")
+    setModel(null)
+    setEffort(null)
+    setPermissionMode(null)
+    setCreated(null)
+    setPrompt("")
+    create.reset()
+  }
+  const openCreated = () => {
+    if (!created) return
+    const target = created
+    resetDraft()
+    close()
+    void navigate({ to: "/issues/$ticketId", params: { ticketId: target.id }, search: { tab: isThread ? "agent" : "overview" } })
+  }
 
   const agentFields = (
     <section aria-label="Agent" className="space-y-3 rounded-lg border bg-bg/40 p-3">
@@ -196,9 +218,19 @@ export const CreateTicketDialog = () => {
             {footer(
               "Runs in its own worktree. You can change these later from the chat.",
               <>
+                {created && (
+                  <Button type="button" variant="ghost" disabled={busy} onClick={resetDraft} data-testid="create-reset">
+                    Start over
+                  </Button>
+                )}
                 <Button type="button" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
+                {created && (
+                  <Button type="button" variant="secondary" disabled={busy} onClick={openCreated} data-testid="thread-open">
+                    Open thread
+                  </Button>
+                )}
                 <Button type="submit" disabled={!canStart} data-testid="thread-start">
-                  {busy && <Spinner />}{created ? "Retry start" : "Start thread"} <kbd className="ml-1 text-[10px] opacity-60">⌘↵</kbd>
+                  {busy && <Spinner />}{created ? "Retry start" : "Start thread"} <kbd className="ml-1 text-[10px] opacity-60">{submitKey}</kbd>
                 </Button>
               </>
             )}
@@ -245,10 +277,15 @@ export const CreateTicketDialog = () => {
           {footer(
             "Agent settings stay with the ticket and apply to every session started on it.",
             <>
+              {created && (
+                <Button type="button" variant="ghost" disabled={busy} onClick={resetDraft} data-testid="create-reset">
+                  Start over
+                </Button>
+              )}
               <Button type="button" variant="ghost" disabled={busy} onClick={close}>Cancel</Button>
               <Button type="submit" variant="secondary" disabled={!canCreate} data-testid="ticket-create">{created ? "Open ticket" : "Create ticket"}</Button>
               <Button type="button" disabled={!canCreate || !installed} onClick={() => create.mutate(true)} data-testid="ticket-create-start">
-                {busy && <Spinner />}{created ? "Retry start" : "Create & start"} <kbd className="ml-1 text-[10px] opacity-60">⌘↵</kbd>
+                {busy && <Spinner />}{created ? "Retry start" : "Create & start"} <kbd className="ml-1 text-[10px] opacity-60">{submitKey}</kbd>
               </Button>
             </>
           )}

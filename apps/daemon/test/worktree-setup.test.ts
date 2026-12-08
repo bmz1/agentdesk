@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import Database from "better-sqlite3"
@@ -79,7 +79,7 @@ describe("worktree setup script", () => {
     const [root, workspace, cwd] = readFileSync(join(session.cwd, ".setup-ran"), "utf8").split("|")
     expect(root).toBe((await api.get(`/projects/${project.id}`)).repoPath)
     expect(workspace).toBe(session.cwd)
-    expect(cwd).toBe(session.cwd)
+    expect(realpathSync(cwd!)).toBe(realpathSync(session.cwd))
     expect(existsSync(join(repo, ".setup-ran"))).toBe(false)
     // The agent's first event comes after setup.
     const history = await api.get(`/sessions/${session.id}/history`)

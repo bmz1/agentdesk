@@ -21,6 +21,7 @@ export interface IssuesSearch {
   project?: string
   harness?: HarnessId
   attention?: boolean
+  pinned?: boolean
 }
 
 export const validateIssuesSearch = (s: Record<string, unknown>): IssuesSearch => ({
@@ -29,7 +30,8 @@ export const validateIssuesSearch = (s: Record<string, unknown>): IssuesSearch =
   q: typeof s.q === "string" && s.q ? s.q : undefined,
   project: typeof s.project === "string" && s.project ? s.project : undefined,
   harness: typeof s.harness === "string" && Object.hasOwn(HARNESS_LABELS, s.harness) ? s.harness as HarnessId : undefined,
-  attention: s.attention === true || s.attention === "true" ? true : undefined
+  attention: s.attention === true || s.attention === "true" ? true : undefined,
+  pinned: s.pinned === true || s.pinned === "true" ? true : undefined
 })
 
 /** Board/list of tickets with URL-driven filters (shareable, restorable). */
@@ -64,8 +66,9 @@ export const IssuesView = ({
     setView(scope, urlSearch)
   }, [scope, urlSearch])
   const projectId = fixedProjectId ?? search.project
+  const pinned = pinnedOnly || search.pinned
   // Threads live in the sidebar and Agents; the board shows tracked work. Pinned items show either way.
-  const query: TicketQuery = { projectId, source: search.source, q: search.q, pinned: pinnedOnly, tracked: pinnedOnly ? undefined : true }
+  const query: TicketQuery = { projectId, source: search.source, q: search.q, pinned, tracked: pinned ? undefined : true }
   const tickets = useQuery(q.tickets(query))
   const sessions = useQuery(q.sessions(false))
   const projects = useQuery(q.projects())
@@ -84,7 +87,7 @@ export const IssuesView = ({
       if ((text || undefined) !== search.q) onSearch({ ...search, q: text || undefined })
     }, 250)
     return () => clearTimeout(id)
-  }, [text, search.q, search.source, search.project, search.view, search.harness, search.attention, scope])
+  }, [text, search.q, search.source, search.project, search.view, search.harness, search.attention, search.pinned, scope])
 
   const view = search.view ?? "board"
   return (
@@ -120,6 +123,11 @@ export const IssuesView = ({
           <option value="">All harnesses</option>
           {(Object.keys(HARNESS_LABELS) as Array<HarnessId>).map((h) => <option key={h} value={h}>{HARNESS_LABELS[h]}</option>)}
         </Select>
+        {!pinnedOnly && (
+          <label className="flex items-center gap-1 text-xs">
+            <input type="checkbox" checked={!!search.pinned} onChange={(e) => onSearch({ ...search, pinned: e.target.checked || undefined })} /> Pinned
+          </label>
+        )}
         <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={!!search.attention} onChange={(e) => onSearch({ ...search, attention: e.target.checked || undefined })} /> Needs attention</label>
         <Button size="sm" variant="ghost" onClick={() => onSearch({ view: search.view })}>Clear filters</Button>
         <div className="flex rounded-md border p-0.5">

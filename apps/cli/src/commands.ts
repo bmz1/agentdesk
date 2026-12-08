@@ -1,5 +1,14 @@
+import { realpathSync } from "node:fs"
 import type { AgentSession, Approval, ChangeNotice, Project, StoredAgentEvent, Ticket } from "@agentdesk/contracts"
 import { CliError, type Client, Exit } from "./client"
+
+const canonical = (p: string) => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
 
 export interface Output {
   readonly json: boolean
@@ -116,9 +125,13 @@ export interface NewOptions {
 /** Start a thread: a ticket kept off the board, with an agent session on the prompt. */
 export const newThread = async (client: Client, out: Output, prompt: string, opts: NewOptions, cwd = process.cwd()) => {
   const list = await client.get<ReadonlyArray<Project>>("/projects")
+  const here = canonical(cwd)
   const project = opts.project
     ? resolveOne("project", opts.project, list, (p) => p.key)
-    : list.find((p) => cwd === p.repoPath || cwd.startsWith(p.repoPath + "/"))
+    : list.find((p) => {
+        const root = canonical(p.repoPath)
+        return here === root || here.startsWith(root + "/")
+      })
   if (!project) throw new CliError("No project for this directory; pass --project <key|id> (see `agentdesk projects`).", Exit.target)
   const title = opts.title ?? (prompt.split("\n")[0]!.slice(0, 80) || "Thread")
   const ticket = await client.post<Ticket>("/tickets", {

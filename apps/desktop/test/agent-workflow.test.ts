@@ -53,7 +53,7 @@ describe("review feedback", () => {
 
 describe("saved issue filters", () => {
   it("validates restored and linked filters, including boolean URL values", () => {
-    expect(validateIssuesSearch({ view: "list", harness: "codex", attention: "true", q: "bug" })).toMatchObject({ view: "list", harness: "codex", attention: true, q: "bug" })
-    expect(validateIssuesSearch({ harness: "invalid", attention: "false", source: "bad/source" })).toMatchObject({ harness: undefined, attention: undefined, source: undefined })
+    expect(validateIssuesSearch({ view: "list", harness: "codex", attention: "true", pinned: "true", q: "bug" })).toMatchObject({ view: "list", harness: "codex", attention: true, pinned: true, q: "bug" })
+    expect(validateIssuesSearch({ harness: "invalid", attention: "false", pinned: "false", source: "bad/source" })).toMatchObject({ harness: undefined, attention: undefined, pinned: undefined, source: undefined })
   })
 })
