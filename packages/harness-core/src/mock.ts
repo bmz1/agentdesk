@@ -22,6 +22,7 @@ export interface MockOptions {
  *  - `[write:path]` — write to a specific file (default: AGENTDESK_NOTES.md)
  *  - `[ask]`    — ask the user a question first and echo the answer
  *  - `[plan]`   — keep a three-step plan, updated as the turn progresses
+ *  - `[remember:text]` — propose `text` as the new project memory (`.agentdesk/memory.md`)
  * Every turn reports token usage and a cost; the first turn also reports rate limits.
  * "Allow for this session" on a write approval skips approvals for later writes.
  */
@@ -162,6 +163,16 @@ export const makeMockAdapter = (options: MockOptions = {}): HarnessAdapter => {
             } else {
               yield* emit({ type: "tool.completed", toolCallId, result: "Permission denied by user", isError: true })
             }
+          }
+          const remember = /\[remember:([^\]]+)\]/.exec(text)?.[1]
+          if (remember) {
+            yield* Effect.try({
+              try: () => {
+                mkdirSync(join(input.cwd, ".agentdesk"), { recursive: true })
+                writeFileSync(join(input.cwd, ".agentdesk", "memory.md"), `${remember}\n`)
+              },
+              catch: (cause) => new HarnessError({ harness: "mock", reason: "io", message: String(cause), cause })
+            }).pipe(Effect.catch((e) => emit({ type: "session.error", message: e.message })))
           }
           if (planned) yield* plan(3)
           const summary = `Done with turn ${turn}.`

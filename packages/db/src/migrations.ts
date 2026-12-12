@@ -472,5 +472,21 @@ DELETE FROM tickets WHERE project_id IS NULL AND id NOT IN (SELECT ticket_id FRO
   AND id NOT IN (SELECT ticket_id FROM workflow_runs);
 UPDATE tickets SET source_kind = 'local';
 `
+  },
+  {
+    id: 13,
+    name: "project_goals_and_memory",
+    // Projects become goals: a brief, a lifecycle status, and one shared memory document that
+    // every agent in the project reads. Agents propose memory changes; the user approves them.
+    sql: /* sql */ `
+ALTER TABLE projects ADD COLUMN brief TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+CREATE TABLE project_memory (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id),
+  content TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`
   }
 ]

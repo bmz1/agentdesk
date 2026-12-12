@@ -27,6 +27,7 @@ import { Approvals, toApproval } from "./approvals"
 import { Database } from "./database"
 import { EventLog } from "./event-log"
 import { Notices } from "./notices"
+import { Memory } from "./memory"
 import { Projects } from "./projects"
 import { HarnessSettings } from "./harness-settings"
 import { buildTicketPrompt, projectPolicy, Sessions, ticketEffort, ticketModel } from "./sessions"
@@ -132,6 +133,7 @@ export const WorkflowsLive = (options: WorkflowsOptions = {}) =>
       const events = yield* EventLog
       const tickets = yield* Tickets
       const projects = yield* Projects
+      const memory = yield* Memory
       const workspaces = yield* Workspaces
       const prProvider = options.prProvider ?? Git.providerFor
       const withProcesses = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner)
@@ -359,7 +361,8 @@ export const WorkflowsLive = (options: WorkflowsOptions = {}) =>
                 ticketModel(ticket, project, harness),
                 (yield* harnessSettings.get).harnesses[harness],
                 ticketEffort(ticket, project, harness),
-                ticket.permissionMode
+                ticket.permissionMode,
+                yield* memory.instructionsFor(project)
               ),
               prompt: buildTicketPrompt(ticket, parts.join("\n\n"))
             })

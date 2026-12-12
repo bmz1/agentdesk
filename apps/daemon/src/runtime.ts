@@ -11,6 +11,7 @@ import { HarnessSettings } from "./services/harness-settings"
 import { HarnessesLive } from "./services/harnesses"
 import { Limits } from "./services/limits"
 import { Maintenance } from "./services/maintenance"
+import { MemoryLive } from "./services/memory"
 import { Notices } from "./services/notices"
 import { ProjectsLive } from "./services/projects"
 import { SessionsLive } from "./services/sessions"
@@ -41,7 +42,8 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
     HarnessesLive(options.adapters),
     Maintenance.layer
   ).pipe(Layer.provideMerge(infra))
-  const sessions = SessionsLive.pipe(Layer.provideMerge(domain))
+  const memory = MemoryLive.pipe(Layer.provideMerge(domain))
+  const sessions = SessionsLive.pipe(Layer.provideMerge(memory))
   return WorkflowsLive(options.workflows).pipe(Layer.provideMerge(sessions))
 }
 

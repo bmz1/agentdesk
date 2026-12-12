@@ -55,5 +55,8 @@ export type StepState = typeof StepState.Type
 export const ApprovalDecision = Schema.Literals(["allow", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
 
+export const ProjectStatus = Schema.Literals(["active", "paused", "done"])
+export type ProjectStatus = typeof ProjectStatus.Type
+
 export const PermissionMode = Schema.Literals(["ask", "accept_edits", "auto", "plan", "unrestricted"])
 export type PermissionMode = typeof PermissionMode.Type

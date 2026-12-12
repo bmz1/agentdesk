@@ -1,5 +1,16 @@
 import { Schema } from "effect"
-import { ApprovalDecision, BoardStatus, GitProvider, HarnessId, PermissionMode, Priority, RunStatus, SessionState, StepState } from "./ids"
+import {
+  ApprovalDecision,
+  BoardStatus,
+  GitProvider,
+  HarnessId,
+  PermissionMode,
+  Priority,
+  ProjectStatus,
+  RunStatus,
+  SessionState,
+  StepState
+} from "./ids"
 
 const NullableString = Schema.NullOr(Schema.String)
 
@@ -17,10 +28,32 @@ export const Project = Schema.Struct({
   testCommand: NullableString,
   /** Shell script run once in every new worktree before an agent starts (install dependencies, copy .env, …). */
   setupCommand: NullableString,
+  /** The goal, feature or product this project works toward. Every agent in the project sees it. */
+  brief: Schema.String,
+  status: ProjectStatus,
   createdAt: Schema.String,
   updatedAt: Schema.String
 })
 export type Project = typeof Project.Type
+
+/** Durable notes shared by every agent in a project, injected into each session's instructions. */
+export const ProjectMemory = Schema.Struct({
+  projectId: Schema.String,
+  content: Schema.String,
+  /** "user", or "agent:<session id>" for an approved proposal; null before anything was written. */
+  updatedBy: NullableString,
+  updatedAt: NullableString
+})
+export type ProjectMemory = typeof ProjectMemory.Type
+
+/** `details` of a "memory" approval: an agent's proposed replacement for the project memory. */
+export const MemoryProposal = Schema.Struct({
+  projectId: Schema.String,
+  sessionId: Schema.String,
+  previous: Schema.String,
+  content: Schema.String
+})
+export type MemoryProposal = typeof MemoryProposal.Type
 
 export const RunSummary = Schema.Struct({
   id: Schema.String,
@@ -169,7 +202,7 @@ export const Approval = Schema.Struct({
   runId: NullableString,
   stepRunId: NullableString,
   sessionId: NullableString,
-  kind: Schema.Literals(["tool", "question", "workflow_step", "pull_request"]),
+  kind: Schema.Literals(["tool", "question", "workflow_step", "pull_request", "memory"]),
   title: Schema.String,
   details: Schema.Unknown,
   decision: Schema.NullOr(ApprovalDecision),

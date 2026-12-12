@@ -1,7 +1,8 @@
-import type { Approval, Ticket } from "@agentdesk/contracts"
+import type { Approval, MemoryProposal, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
+  Brain,
   Check,
   ChevronDown,
   GitPullRequest,
@@ -23,6 +24,7 @@ import { api } from "@/lib/api"
 import { q } from "@/lib/queries"
 import { useUi } from "@/lib/store"
 import { cn, relativeTime } from "@/lib/utils"
+import { lineDiff } from "./line-diff"
 import { approvalSummary, greeting, type ReviewItem, reviewItems, withHandled } from "./review-items"
 
 const VISIBLE = 6
@@ -31,7 +33,8 @@ const APPROVAL_ICON: Record<Approval["kind"], typeof Hand> = {
   tool: Hand,
   question: MessageCircleQuestion,
   workflow_step: Workflow,
-  pull_request: GitPullRequest
+  pull_request: GitPullRequest,
+  memory: Brain
 }
 
 const ItemIcon = ({ item, className }: { item: ReviewItem; className?: string }) => {
@@ -252,7 +255,8 @@ const ReviewCard = ({
   onDismiss: () => void
 }) => {
   const session = item.session
-  const ask = item.kind === "approval" ? item.approval.title : undefined
+  const memory = item.kind === "approval" && item.approval.kind === "memory" ? (item.approval.details as MemoryProposal) : undefined
+  const ask = item.kind === "approval" && !memory ? item.approval.title : undefined
   const title = ticket?.title ?? ask ?? "Agent update"
   // Mock and real harnesses often repeat the request in the summary and preview; show it once.
   const summary = item.kind === "approval" ? approvalSummary(item.approval.details) : undefined
@@ -293,6 +297,7 @@ const ReviewCard = ({
             </span>
           </p>
         )}
+        {memory && <MemoryDiff proposal={memory} />}
         {showSummary && (
           <pre className="max-h-40 overflow-auto rounded-lg border bg-bg-subtle px-3 py-2 font-mono text-[12px] whitespace-pre-wrap">
             {showSummary}
@@ -312,14 +317,14 @@ const ReviewCard = ({
         {body ? (
           <p className="line-clamp-[10] whitespace-pre-wrap text-fg">{body}</p>
         ) : (
-          !ask && <p className="text-fg-subtle">No message yet.</p>
+          !ask && !memory && <p className="text-fg-subtle">No message yet.</p>
         )}
       </div>
       <footer className="flex items-center gap-1.5 px-4 pt-1 pb-3.5" onClick={(e) => e.stopPropagation()}>
         {item.kind === "approval" && item.approval.kind !== "question" ? (
           <>
             <Button size="sm" disabled={deciding} onClick={() => onDecide("allow")} data-testid="today-approve">
-              <Check /> Approve
+              <Check /> {memory ? "Save to memory" : "Approve"}
             </Button>
             <Button size="sm" variant="secondary" disabled={deciding} onClick={() => onDecide("deny")}>
               <X /> Deny
@@ -366,4 +371,33 @@ const IconAction = ({
   >
     {children}
   </button>
+)
+
+/** What an agent wants to change in the project memory, as a line diff. */
+const MemoryDiff = ({ proposal }: { proposal: MemoryProposal }) => (
+  <div className="space-y-2">
+    <p className="font-medium">
+      <span className="text-fg-muted">Proposes</span> an update to the project memory
+    </p>
+    <pre
+      className="max-h-72 overflow-auto rounded-lg border bg-bg-subtle py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap"
+      data-testid="memory-diff"
+    >
+      {lineDiff(proposal.previous, proposal.content).map((line, i) => (
+        <div
+          key={i}
+          className={cn(
+            "px-3",
+            line.kind === "add" && "bg-success/10 text-success",
+            line.kind === "del" && "bg-danger/10 text-danger line-through decoration-danger/40"
+          )}
+        >
+          <span className="mr-2 inline-block w-2 text-fg-subtle select-none">
+            {line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}
+          </span>
+          {line.text || " "}
+        </div>
+      ))}
+    </pre>
+  </div>
 )

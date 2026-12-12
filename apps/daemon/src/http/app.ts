@@ -9,6 +9,7 @@ import {
   SaveWorkflowBody,
   StartRunBody,
   StartSessionBody,
+  UpdateMemoryBody,
   UpdateProjectBody,
   UpdateTicketBody,
   WriteFileBody
@@ -25,6 +26,7 @@ import { listTicketFiles, readTicketFile, readTicketImage, writeTicketFile } fro
 import { EventLog } from "../services/event-log"
 import { HarnessSettings } from "../services/harness-settings"
 import { Harnesses } from "../services/harnesses"
+import { Memory } from "../services/memory"
 import { Notices } from "../services/notices"
 import { Projects } from "../services/projects"
 import { Limits } from "../services/limits"
@@ -108,6 +110,15 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       c,
       Projects.use((p) => p.remove(id(c)))
     )
+  )
+  app.get("/projects/:id/memory", (c) =>
+    respond(
+      c,
+      Memory.use((m) => m.get(id(c)))
+    )
+  )
+  app.put("/projects/:id/memory", (c) =>
+    respond(c, body(c, UpdateMemoryBody).pipe(Effect.flatMap((b) => Memory.use((m) => m.set(id(c), b.content, "user")))))
   )
 
   // ---- tickets ---------------------------------------------------------------------
@@ -302,7 +313,9 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       Effect.gen(function* () {
         const b = yield* body(c, ApprovalDecisionBody)
         const approval = yield* Approvals.use((a) => a.get(id(c)))
-        // Tool approvals and questions go back to the agent harness; workflow gates resume the run.
+        // Tool approvals and questions go back to the agent harness; memory proposals update the
+        // project's memory; workflow gates resume the run.
+        if (approval.kind === "memory") return yield* Memory.use((m) => m.resolve(approval.id, b.decision, "user", b.note))
         if (approval.kind === "tool" || approval.kind === "question") {
           return yield* Sessions.use((s) =>
             s.resolveApproval(approval.id, b.decision, "user", b.note, {

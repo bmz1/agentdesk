@@ -16,8 +16,22 @@ export const projects = sqliteTable("projects", {
   inheritHarnessPermissions: integer("inherit_harness_permissions", { mode: "boolean" }).notNull().default(false),
   testCommand: text("test_command"),
   setupCommand: text("setup_command"),
+  /** What the project is for: the goal, feature or product agents work toward. */
+  brief: text("brief").notNull().default(""),
+  status: text("status").notNull().default("active"),
   ticketCounter: integer("ticket_counter").notNull().default(0),
   createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull()
+})
+
+/** The project's shared memory: durable notes every agent in the project reads. */
+export const projectMemory = sqliteTable("project_memory", {
+  projectId: text("project_id")
+    .primaryKey()
+    .references(() => projects.id),
+  content: text("content").notNull(),
+  /** "user", or "agent:<session id>" when an approved proposal wrote it. */
+  updatedBy: text("updated_by").notNull(),
   updatedAt: ts("updated_at").notNull()
 })
 

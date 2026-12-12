@@ -19,6 +19,7 @@ import type {
   UpdateHarnessSettingsBody,
   ImageRef,
   Project,
+  ProjectMemory,
   StoredAgentEvent,
   Ticket,
   UpdateProjectBody,
@@ -132,6 +133,8 @@ export const api = {
   createProject: (b: CreateProjectBody) => request<Project>("POST", "/projects", b),
   updateProject: (id: string, b: UpdateProjectBody) => request<Project>("PATCH", `/projects/${id}`, b),
   deleteProject: (id: string) => request<void>("DELETE", `/projects/${id}`),
+  memory: (projectId: string) => request<ProjectMemory>("GET", `/projects/${projectId}/memory`),
+  saveMemory: (projectId: string, content: string) => request<ProjectMemory>("PUT", `/projects/${projectId}/memory`, { content }),
 
   tickets: (q: TicketQuery = {}) =>
     request<ReadonlyArray<Ticket>>(

@@ -16,6 +16,7 @@ export const qk = {
   harnesses: ["harnesses"] as const,
   projects: ["projects"] as const,
   project: (id: string) => ["projects", id] as const,
+  memory: (projectId: string) => ["projects", projectId, "memory"] as const,
   tickets: (q: TicketQuery = {}) => ["tickets", "list", q] as const,
   ticket: (id: string) => ["tickets", "detail", id] as const,
   ticketActivity: (id: string) => ["tickets", "detail", id, "activity"] as const,
@@ -45,6 +46,7 @@ export const q = {
   limits: () => queryOptions({ queryKey: qk.limits, queryFn: api.limits, staleTime: Infinity }),
   projects: () => queryOptions({ queryKey: qk.projects, queryFn: api.projects }),
   /** Null for a ticket that is not assigned to a project: the query stays idle. */
+  memory: (projectId: string) => queryOptions({ queryKey: qk.memory(projectId), queryFn: () => api.memory(projectId) }),
   project: (id: string | null) => queryOptions({ queryKey: qk.project(id ?? ""), queryFn: () => api.project(id!), enabled: !!id }),
   tickets: (query: TicketQuery = {}) => queryOptions({ queryKey: qk.tickets(query), queryFn: () => api.tickets(query) }),
   ticket: (id: string) => queryOptions({ queryKey: qk.ticket(id), queryFn: () => api.ticket(id) }),

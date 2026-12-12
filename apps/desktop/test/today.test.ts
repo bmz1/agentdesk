@@ -50,3 +50,16 @@ describe("Today review items", () => {
     expect(approvalSummary({ other: 1 })).toBeUndefined()
   })
 })
+
+describe("memory proposal diff", () => {
+  it("marks removed, added and kept lines in order", async () => {
+    const { lineDiff } = await import("../src/renderer/features/today/line-diff")
+    expect(lineDiff("a\nb\nc", "a\nc\nd")).toEqual([
+      { kind: "same", text: "a" },
+      { kind: "del", text: "b" },
+      { kind: "same", text: "c" },
+      { kind: "add", text: "d" }
+    ])
+    expect(lineDiff("", "new")).toEqual([{ kind: "add", text: "new" }])
+  })
+})

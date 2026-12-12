@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { QuestionAnswers, RateLimitWindow } from "./agent-events"
 import { AgentSession, HarnessDefaults } from "./models"
-import { ApprovalDecision, BoardStatus, GitProvider, HarnessId, PermissionMode, Priority } from "./ids"
+import { ApprovalDecision, BoardStatus, GitProvider, HarnessId, PermissionMode, Priority, ProjectStatus } from "./ids"
 
 /** Request bodies validated at the HTTP boundary. */
 
@@ -16,7 +16,8 @@ export const CreateProjectBody = Schema.Struct({
   permissionMode: Schema.optional(PermissionMode),
   inheritHarnessPermissions: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
-  setupCommand: Schema.optional(Schema.NullOr(Schema.String))
+  setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
+  brief: Schema.optional(Schema.String)
 })
 export type CreateProjectBody = typeof CreateProjectBody.Type
 
@@ -30,9 +31,14 @@ export const UpdateProjectBody = Schema.Struct({
   permissionMode: Schema.optional(PermissionMode),
   inheritHarnessPermissions: Schema.optional(Schema.Boolean),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
-  setupCommand: Schema.optional(Schema.NullOr(Schema.String))
+  setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
+  brief: Schema.optional(Schema.String),
+  status: Schema.optional(ProjectStatus)
 })
 export type UpdateProjectBody = typeof UpdateProjectBody.Type
+
+export const UpdateMemoryBody = Schema.Struct({ content: Schema.String })
+export type UpdateMemoryBody = typeof UpdateMemoryBody.Type
 
 export const CreateTicketBody = Schema.Struct({
   projectId: Schema.String,
