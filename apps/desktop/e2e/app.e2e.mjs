@@ -128,7 +128,7 @@ try {
   await page.fill('[data-testid="project-setup-command"]', 'echo "set up from $AGENTDESK_ROOT_PATH" > .agentdesk-setup-ran')
   await assertDropdowns()
   await page.click('[data-testid="project-save"]')
-  await page.waitForSelector('[data-testid="board"]')
+  await page.waitForSelector('[data-testid="project-page"]')
 
   // Create from the project's plus button with a harness override.
   await page.click('[data-testid="project-new-thread"]')
@@ -151,7 +151,7 @@ try {
     { times: 1 }
   )
   await page.click('[data-testid="ticket-create-start"]')
-  await page.getByRole("alert").filter({ hasText: "Ticket created; agent could not start" }).waitFor()
+  await page.getByRole("alert").filter({ hasText: "Job created; agent could not start" }).waitFor()
   const get = (path) => fetch(conn.url + path, { headers: { Authorization: `Bearer ${conn.token}` } }).then((r) => r.json())
   if ((await get("/tickets")).length !== 1) fail("failed start did not preserve a single ticket")
   await page.click('[data-testid="ticket-create-start"]')
@@ -189,7 +189,7 @@ try {
     "command palette open",
     400,
     () => page.keyboard.press("ControlOrMeta+k"),
-    () => page.getByPlaceholder("Search tickets or type a command…").waitFor()
+    () => page.getByPlaceholder("Search jobs and sessions or type a command…").waitFor()
   )
   if (!(await page.locator("[cmdk-item]").filter({ hasText: "Next agent that needs you" }).innerText()).match(/(⌘|Ctrl\+)J/))
     fail("palette does not show shortcut hints")
@@ -256,15 +256,20 @@ try {
     () => page.waitForURL((u) => u.hash.includes(`session=${started.id}`))
   )
 
-  // Project list and filters are restored when returning through the sidebar.
+  // The project page lists the job by state and keeps a memory shared with every agent.
   await page.locator('[data-testid="sidebar-project"]').click()
-  await page.getByRole("button", { name: "List view", exact: true }).click()
-  await page.getByRole("combobox", { name: "Filter tickets by harness" }).selectOption("mock")
-  await page.getByRole("link", { name: /^Agents/ }).click()
-  await page.locator('[data-testid="sidebar-project"]').click()
-  await page.waitForFunction(() => document.querySelector('[aria-label="List view"]')?.getAttribute("aria-pressed") === "true")
-  if ((await page.getByRole("combobox", { name: "Filter tickets by harness" }).inputValue()) !== "mock")
-    fail("project filter was not remembered")
+  await page.locator('[data-testid="job-row"]').filter({ hasText: "Write release notes" }).waitFor()
+  await page.fill('[data-testid="project-brief-inline"]', "Ship the 2.0 release")
+  await page.click('[data-testid="memory-edit"]')
+  await page.fill('[data-testid="memory-input"]', "- Release notes live in NOTES.md")
+  await page.click('[data-testid="memory-save"]')
+  await page.locator('[data-testid="project-memory"]').getByText("Release notes live in NOTES.md").waitFor()
+  for (let i = 0; i < 20 && !(await get("/projects")).some((p) => p.brief === "Ship the 2.0 release"); i++) await page.waitForTimeout(100)
+  await page.reload()
+  await page.locator('[data-testid="project-memory"]').getByText("Release notes live in NOTES.md").waitFor()
+  if ((await page.inputValue('[data-testid="project-brief-inline"]')) !== "Ship the 2.0 release") fail("project goal did not persist")
+  await page.getByRole("link", { name: /^Jobs/ }).click()
+  await page.locator('[data-testid="jobs-page"] [data-testid="job-row"]').filter({ hasText: "Write release notes" }).waitFor()
   await page.goto(ticketUrl)
   await page.getByRole("button", { name: "Stop agent", exact: true }).click()
 

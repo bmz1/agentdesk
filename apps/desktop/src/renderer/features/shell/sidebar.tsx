@@ -9,19 +9,19 @@ import {
   ChevronsLeft,
   FolderGit2,
   Inbox,
-  LayoutGrid,
+  ListChecks,
   PanelLeft,
   Plus,
   Search,
   Settings,
   SquarePen,
   Sun,
-  Target,
   Workflow
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Kbd, Tooltip } from "@/components/ui/misc"
-import { notificationCount } from "@/lib/agent-state"
+import { notificationCount, ticketSession } from "@/lib/agent-state"
+import { jobState } from "@/lib/job-state"
 import { bridge } from "@/lib/connection"
 import { q } from "@/lib/queries"
 import { useUi } from "@/lib/store"
@@ -43,6 +43,9 @@ export const Sidebar = () => {
   const setCommandOpen = useUi((s) => s.setCommandOpen)
   const projects = useQuery(q.projects())
   const pending = useQuery(q.approvals(true))
+  const jobs = useQuery(q.tickets({ tracked: true }))
+  const allSessions = useQuery(q.sessions(false))
+  const jobsNeedingYou = (jobs.data ?? []).filter((t) => jobState(t, ticketSession(t, allSessions.data ?? [])) === "needs_you").length
   const activeSessions = useQuery(q.sessions(true))
   const connected = useUi((s) => s.daemonConnected)
   const info = useQuery(q.info())
@@ -71,8 +74,8 @@ export const Sidebar = () => {
         <Link to="/inbox" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
           <Inbox />
         </Link>
-        <Link to="/issues" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
-          <LayoutGrid />
+        <Link to="/jobs" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
+          <ListChecks />
         </Link>
         <Link to="/agents" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
           <Bot />
@@ -93,12 +96,12 @@ export const Sidebar = () => {
         <button
           type="button"
           onClick={() => openCreate(undefined, "thread")}
-          aria-label={`New thread (${shortcutHint("newThread")})`}
-          title={`New thread (${shortcutHint("newThread")})`}
+          aria-label={`New session (${shortcutHint("newThread")})`}
+          title={`New session (${shortcutHint("newThread")})`}
           data-testid="new-ticket"
           className="flex h-8 flex-1 items-center justify-center gap-2 rounded-lg border bg-bg-elevated text-[13px] font-medium shadow-xs transition-colors hover:bg-bg-subtle active:scale-[0.98] [&_svg]:size-3.5"
         >
-          <SquarePen /> New thread
+          <SquarePen /> New session
         </button>
         <Button variant="ghost" size="icon" className="size-8" onClick={() => setCommandOpen(true)} aria-label="Search">
           <Search />
@@ -109,11 +112,9 @@ export const Sidebar = () => {
           <Sun /> Today
           {inboxCount > 0 && <CountPill>{inboxCount}</CountPill>}
         </Link>
-        <Link to="/inbox" className={navItem} activeProps={active}>
-          <Inbox /> Inbox
-        </Link>
-        <Link to="/my-issues" className={navItem} activeProps={active}>
-          <Target /> My issues
+        <Link to="/jobs" className={navItem} activeProps={active} data-testid="nav-jobs">
+          <ListChecks /> Jobs
+          {jobsNeedingYou > 0 && <span className="ml-auto text-[11px] tabular-nums text-warning">{jobsNeedingYou}</span>}
         </Link>
         <Link to="/agents" className={navItem} activeProps={active}>
           <Bot /> Agents
@@ -121,8 +122,8 @@ export const Sidebar = () => {
             <span className="ml-auto text-[11px] tabular-nums text-fg-subtle">{activeSessions.data!.length}</span>
           )}
         </Link>
-        <Link to="/issues" className={navItem} activeProps={active} activeOptions={{ includeSearch: false }}>
-          <LayoutGrid /> All issues
+        <Link to="/inbox" className={navItem} activeProps={active}>
+          <Inbox /> Inbox
         </Link>
 
         <div className={cn(sectionLabel, "flex items-center justify-between")}>
@@ -152,8 +153,8 @@ export const Sidebar = () => {
                   type="button"
                   onClick={() => openCreate(p.id, "thread")}
                   className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-fg/[0.05] hover:text-fg"
-                  aria-label={`New thread in ${p.name}`}
-                  title="New thread / ticket"
+                  aria-label={`New session in ${p.name}`}
+                  title="New session or job"
                   data-testid="project-new-thread"
                 >
                   <Plus className="size-3.5" />
@@ -163,8 +164,8 @@ export const Sidebar = () => {
                     type="button"
                     onClick={() => toggleProject(p.id)}
                     className="flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-subtle opacity-0 group-hover:opacity-100 hover:bg-fg/[0.05] hover:text-fg focus-visible:opacity-100"
-                    aria-label={folded ? `Show ${p.name} threads` : `Hide ${p.name} threads`}
-                    title={folded ? "Show threads" : "Hide threads"}
+                    aria-label={folded ? `Show ${p.name} sessions` : `Hide ${p.name} sessions`}
+                    title={folded ? "Show sessions" : "Hide sessions"}
                   >
                     <ChevronDown className={cn("size-3.5 transition-transform", folded && "-rotate-90")} />
                   </button>

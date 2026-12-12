@@ -233,10 +233,10 @@ export const ticketEffort = (ticket: Ticket, project: Project, harness: HarnessI
 
 export const buildTicketPrompt = (ticket: Ticket, extra?: string, inWorktree = true) =>
   [
-    `You are working on ticket ${ticket.identifier}: ${ticket.title}`,
+    `You are working on job ${ticket.identifier}: ${ticket.title}`,
     ticket.description ? `\n## Description\n${ticket.description}` : "",
-    ticket.acceptanceCriteria ? `\n## Acceptance criteria\n${ticket.acceptanceCriteria}` : "",
-    inWorktree ? "\nYou are running inside a dedicated git worktree for this ticket. Keep changes focused on the ticket." : "",
+    ticket.acceptanceCriteria ? `\n## Definition of done\n${ticket.acceptanceCriteria}` : "",
+    inWorktree ? "\nYou are running inside a dedicated git worktree for this job. Keep changes focused on the job." : "",
     extra ? `\n## Instructions\n${extra}` : ""
   ]
     .filter(Boolean)

@@ -1,4 +1,4 @@
-import type { HarnessId, HarnessModel, Priority, Ticket } from "@agentdesk/contracts"
+import type { HarnessId, HarnessModel, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
@@ -18,7 +18,7 @@ import {
   X
 } from "lucide-react"
 import { useState } from "react"
-import { HARNESS_LABELS, PRIORITIES, PriorityIcon, RunStatusBadge, SessionStateBadge } from "@/components/status"
+import { HARNESS_LABELS, RunStatusBadge, SessionStateBadge } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Tooltip } from "@/components/ui/misc"
@@ -55,7 +55,7 @@ export const Overview = ({
               onCommit={(title) => title.trim() && onUpdate({ title: title.trim() })}
               singleLine
               className="text-2xl font-semibold tracking-tight"
-              placeholder="Ticket title"
+              placeholder="Title"
             />
           </div>
 
@@ -70,7 +70,7 @@ export const Overview = ({
             />
           </Block>
 
-          <Block title="Acceptance criteria" hint="One criterion per line; the agent sees them as its definition of done.">
+          <Block title="Definition of done" hint="One point per line. Every agent on this job sees it.">
             <EditableText
               value={ticket.acceptanceCriteria}
               onCommit={(acceptanceCriteria) => onUpdate({ acceptanceCriteria })}
@@ -259,18 +259,6 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
   return (
     <aside className="w-80 shrink-0 space-y-7 border-l bg-bg-subtle/50 px-5 py-6">
       <SideSection title="Properties">
-        <Prop label="Priority">
-          <span className="flex w-full items-center gap-1.5">
-            <PriorityIcon priority={ticket.priority} />
-            <Select value={ticket.priority} onChange={(e) => onUpdate({ priority: e.target.value as Priority })} className={ghostSelect}>
-              {PRIORITIES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </Select>
-          </span>
-        </Prop>
         <Prop label="Harness">
           <Select
             value={ticket.harness ?? ""}
@@ -357,10 +345,10 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
         </div>
         <button
           className="flex items-center gap-1 pt-2 text-fg-subtle hover:text-danger"
-          onClick={() => confirm("Delete this ticket?") && del.mutate()}
+          onClick={() => confirm(ticket.tracked ? "Delete this job?" : "Delete this session?") && del.mutate()}
           disabled={del.isPending}
         >
-          <Trash2 className="size-3" /> Delete ticket
+          <Trash2 className="size-3" /> {ticket.tracked ? "Delete job" : "Delete session"}
         </button>
         {del.error && <p className="text-danger">{(del.error as Error).message}</p>}
       </div>

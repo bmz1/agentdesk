@@ -11,11 +11,10 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as InboxRouteImport } from './routes/inbox'
-import { Route as MyIssuesRouteImport } from './routes/my-issues'
 import { Route as TodayRouteImport } from './routes/today'
 import { Route as AgentsIndexRouteImport } from './routes/agents.index'
-import { Route as IssuesIndexRouteImport } from './routes/issues.index'
 import { Route as IssuesTicketIdRouteImport } from './routes/issues.$ticketId'
+import { Route as JobsIndexRouteImport } from './routes/jobs.index'
 import { Route as ProjectsIndexRouteImport } from './routes/projects.index'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as SettingsIndexRouteImport } from './routes/settings.index'
@@ -33,11 +32,6 @@ const InboxRoute = InboxRouteImport.update({
   path: '/inbox',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MyIssuesRoute = MyIssuesRouteImport.update({
-  id: '/my-issues',
-  path: '/my-issues',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const TodayRoute = TodayRouteImport.update({
   id: '/today',
   path: '/today',
@@ -48,14 +42,14 @@ const AgentsIndexRoute = AgentsIndexRouteImport.update({
   path: '/agents/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IssuesIndexRoute = IssuesIndexRouteImport.update({
-  id: '/issues/',
-  path: '/issues/',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IssuesTicketIdRoute = IssuesTicketIdRouteImport.update({
   id: '/issues/$ticketId',
   path: '/issues/$ticketId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JobsIndexRoute = JobsIndexRouteImport.update({
+  id: '/jobs/',
+  path: '/jobs/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProjectsIndexRoute = ProjectsIndexRouteImport.update({
@@ -93,13 +87,12 @@ const ProjectsProjectIdSettingsRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
-  '/my-issues': typeof MyIssuesRoute
   '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
   '/agents/': typeof AgentsIndexRoute
-  '/issues/': typeof IssuesIndexRoute
+  '/jobs/': typeof JobsIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workflows/': typeof WorkflowsIndexRoute
@@ -108,13 +101,12 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
-  '/my-issues': typeof MyIssuesRoute
   '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
   '/agents': typeof AgentsIndexRoute
-  '/issues': typeof IssuesIndexRoute
+  '/jobs': typeof JobsIndexRoute
   '/projects': typeof ProjectsIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/workflows': typeof WorkflowsIndexRoute
@@ -124,13 +116,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
-  '/my-issues': typeof MyIssuesRoute
   '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
   '/agents/': typeof AgentsIndexRoute
-  '/issues/': typeof IssuesIndexRoute
+  '/jobs/': typeof JobsIndexRoute
   '/projects/': typeof ProjectsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workflows/': typeof WorkflowsIndexRoute
@@ -141,13 +132,12 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/inbox'
-    | '/my-issues'
     | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
     | '/agents/'
-    | '/issues/'
+    | '/jobs/'
     | '/projects/'
     | '/settings/'
     | '/workflows/'
@@ -156,13 +146,12 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/inbox'
-    | '/my-issues'
     | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
     | '/agents'
-    | '/issues'
+    | '/jobs'
     | '/projects'
     | '/settings'
     | '/workflows'
@@ -171,13 +160,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/inbox'
-    | '/my-issues'
     | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
     | '/agents/'
-    | '/issues/'
+    | '/jobs/'
     | '/projects/'
     | '/settings/'
     | '/workflows/'
@@ -187,13 +175,12 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   InboxRoute: typeof InboxRoute
-  MyIssuesRoute: typeof MyIssuesRoute
   TodayRoute: typeof TodayRoute
   IssuesTicketIdRoute: typeof IssuesTicketIdRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRouteWithChildren
   WorkflowsWorkflowIdRoute: typeof WorkflowsWorkflowIdRoute
   AgentsIndexRoute: typeof AgentsIndexRoute
-  IssuesIndexRoute: typeof IssuesIndexRoute
+  JobsIndexRoute: typeof JobsIndexRoute
   ProjectsIndexRoute: typeof ProjectsIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
   WorkflowsIndexRoute: typeof WorkflowsIndexRoute
@@ -215,13 +202,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InboxRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/my-issues': {
-      id: '/my-issues'
-      path: '/my-issues'
-      fullPath: '/my-issues'
-      preLoaderRoute: typeof MyIssuesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/today': {
       id: '/today'
       path: '/today'
@@ -236,18 +216,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AgentsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/issues/': {
-      id: '/issues/'
-      path: '/issues'
-      fullPath: '/issues/'
-      preLoaderRoute: typeof IssuesIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/issues/$ticketId': {
       id: '/issues/$ticketId'
       path: '/issues/$ticketId'
       fullPath: '/issues/$ticketId'
       preLoaderRoute: typeof IssuesTicketIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jobs/': {
+      id: '/jobs/'
+      path: '/jobs'
+      fullPath: '/jobs/'
+      preLoaderRoute: typeof JobsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/projects/': {
@@ -309,13 +289,12 @@ const ProjectsProjectIdRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   InboxRoute: InboxRoute,
-  MyIssuesRoute: MyIssuesRoute,
   TodayRoute: TodayRoute,
   IssuesTicketIdRoute: IssuesTicketIdRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRouteWithChildren,
   WorkflowsWorkflowIdRoute: WorkflowsWorkflowIdRoute,
   AgentsIndexRoute: AgentsIndexRoute,
-  IssuesIndexRoute: IssuesIndexRoute,
+  JobsIndexRoute: JobsIndexRoute,
   ProjectsIndexRoute: ProjectsIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
   WorkflowsIndexRoute: WorkflowsIndexRoute,

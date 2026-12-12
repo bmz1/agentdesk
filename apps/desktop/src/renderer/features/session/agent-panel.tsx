@@ -274,7 +274,7 @@ const StartSessionForm = ({ ticket, onStarted }: { ticket: Ticket; onStarted: (s
   })
   return (
     <div className="mx-auto w-full max-w-xl p-6">
-      <EmptyState icon={<Bot />} title="Start an agent on this ticket">
+      <EmptyState icon={<Bot />} title="Start an agent">
         The agent runs in a dedicated git worktree, owned by the AgentDesk daemon. You can close this view; it keeps working.
       </EmptyState>
       <div className="space-y-3">
@@ -294,7 +294,7 @@ const StartSessionForm = ({ ticket, onStarted }: { ticket: Ticket; onStarted: (s
           rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Optional instructions. The ticket title, description and acceptance criteria are included automatically."
+          placeholder="Optional instructions. The title, description and definition of done are included automatically."
           data-testid="start-prompt"
         />
         {start.error && <p className="text-xs text-danger">{(start.error as Error).message}</p>}

@@ -1,8 +1,8 @@
-import type { HarnessId, PermissionMode, Priority, Ticket } from "@agentdesk/contracts"
+import type { HarnessId, PermissionMode, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
-import { HARNESS_LABELS, PRIORITIES } from "@/components/status"
+import { HARNESS_LABELS } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Field, Input, Select, Textarea } from "@/components/ui/input"
@@ -24,7 +24,7 @@ export const threadTitle = (prompt: string) => {
       .split("\n")
       .map((l) => l.trim())
       .find(Boolean)
-      ?.replace(/\s+/g, " ") ?? "New thread"
+      ?.replace(/\s+/g, " ") ?? "New session"
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
@@ -41,7 +41,6 @@ export const CreateTicketDialog = () => {
   const [title, setTitle] = useState("")
   const [description, setDescription] = useState("")
   const [acceptance, setAcceptance] = useState("")
-  const [priority, setPriority] = useState<Priority>("none")
   const [harness, setHarness] = useState<HarnessId | "">("")
   const [agentPick, setAgentPick] = useState<AgentPick>(NO_PICK)
   const [permissionMode, setPermissionMode] = useState<PermissionMode | null>(null)
@@ -85,7 +84,7 @@ export const CreateTicketDialog = () => {
         (await api.createTicket(
           isThread
             ? { projectId, title: threadTitle(prompt), tracked: false, ...agent }
-            : { projectId, title: title.trim(), description, acceptanceCriteria: acceptance, priority, ...agent }
+            : { projectId, title: title.trim(), description, acceptanceCriteria: acceptance, ...agent }
         ))
       setCreated(ticket)
       void qc.invalidateQueries({ queryKey: ["tickets"] })
@@ -101,7 +100,6 @@ export const CreateTicketDialog = () => {
       setTitle("")
       setDescription("")
       setAcceptance("")
-      setPriority("none")
       setHarness("")
       setAgentPick(NO_PICK)
       setPermissionMode(null)
@@ -214,10 +212,10 @@ export const CreateTicketDialog = () => {
           aria-selected={kind === k}
           disabled={locked}
           onClick={() => setKind(k)}
-          className={cn("rounded px-3 py-1 capitalize text-fg-muted disabled:opacity-60", kind === k && "bg-bg-muted text-fg")}
+          className={cn("rounded px-3 py-1 text-fg-muted disabled:opacity-60", kind === k && "bg-bg-muted text-fg")}
           data-testid={`create-kind-${k}`}
         >
-          {k}
+          {k === "thread" ? "Session" : "Job"}
         </button>
       ))}
     </div>
@@ -236,8 +234,8 @@ export const CreateTicketDialog = () => {
       <Dialog open={open} onOpenChange={(o) => !o && !busy && close()}>
         <DialogContent
           className="top-[8%] w-[760px]"
-          title="New thread"
-          description="Talk it through with an agent. Threads stay off the board until you track them."
+          title="New session"
+          description="Talk it through with an agent. A session is one-off; make it a job when it turns into work to track."
         >
           <form
             onSubmit={(e) => {
@@ -270,7 +268,7 @@ export const CreateTicketDialog = () => {
               {installed === false && !created && <p className="text-xs text-warning">This harness is not installed.</p>}
               {create.error && (
                 <p role="alert" className="text-xs text-danger">
-                  {created ? "Thread created; agent could not start. Retry below. " : ""}
+                  {created ? "Session created; agent could not start. Retry below. " : ""}
                   {create.error.message}
                 </p>
               )}
@@ -283,7 +281,7 @@ export const CreateTicketDialog = () => {
                 </Button>
                 <Button type="submit" disabled={!canStart} data-testid="thread-start">
                   {busy && <Spinner />}
-                  {created ? "Retry start" : "Start thread"} <kbd className="ml-1 text-[10px] opacity-60">⌘↵</kbd>
+                  {created ? "Retry start" : "Start session"} <kbd className="ml-1 text-[10px] opacity-60">⌘↵</kbd>
                 </Button>
               </>
             )}
@@ -297,8 +295,8 @@ export const CreateTicketDialog = () => {
     <Dialog open={open} onOpenChange={(o) => !o && !busy && close()}>
       <DialogContent
         className="top-[8%] w-[760px]"
-        title="New ticket"
-        description="Create a local ticket for the board, or start an agent on it immediately."
+        title="New job"
+        description="A goal an agent works toward in this project. Its state is tracked until it's done."
       >
         <form
           onSubmit={(e) => {
@@ -313,10 +311,10 @@ export const CreateTicketDialog = () => {
               <div className="space-y-2">
                 <Input
                   autoFocus
-                  aria-label="Ticket title"
+                  aria-label="Job title"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="What should we work on?"
+                  placeholder="What should get done?"
                   className="h-10 px-3 text-sm"
                   data-testid="ticket-title"
                 />
@@ -339,44 +337,35 @@ export const CreateTicketDialog = () => {
               {agentFields}
               <details>
                 <summary className="cursor-pointer text-xs text-fg-muted">More options</summary>
-                <div className="mt-3 grid grid-cols-[minmax(0,1fr)_12rem] gap-3">
+                <div className="mt-3">
                   <Textarea
-                    aria-label="Acceptance criteria"
+                    aria-label="Definition of done"
                     rows={3}
                     value={acceptance}
                     onChange={(e) => setAcceptance(e.target.value)}
-                    placeholder="Acceptance criteria (optional)"
+                    placeholder="Definition of done, one point per line (optional)"
                   />
-                  <Field label="Priority">
-                    <Select value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="h-8">
-                      {PRIORITIES.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
                 </div>
               </details>
             </fieldset>
             {installed === false && !created && (
-              <p className="text-xs text-warning">This harness is not installed. You can still create the ticket.</p>
+              <p className="text-xs text-warning">This harness is not installed. You can still create the job.</p>
             )}
             {create.error && (
               <p role="alert" className="text-xs text-danger">
-                {created ? "Ticket created; agent could not start. Retry below or open the ticket. " : ""}
+                {created ? "Job created; agent could not start. Retry below or open the job. " : ""}
                 {create.error.message}
               </p>
             )}
           </div>
           {footer(
-            "Agent settings stay with the ticket and apply to every session started on it.",
+            "Agent settings stay with the job and apply to every session started on it.",
             <>
               <Button type="button" variant="ghost" disabled={busy} onClick={close}>
                 Cancel
               </Button>
               <Button type="submit" variant="secondary" disabled={!canCreate} data-testid="ticket-create">
-                {created ? "Open ticket" : "Create ticket"}
+                {created ? "Open job" : "Create job"}
               </Button>
               <Button
                 type="button"
