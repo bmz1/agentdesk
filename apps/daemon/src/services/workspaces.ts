@@ -10,17 +10,16 @@ import { ChildProcessSpawner } from "effect/process"
 import { DaemonConfig } from "../config"
 import { BadRequest, Conflict, type DbError, NotFound } from "../errors"
 import { newId, nowIso, shortId } from "../util"
-import { Activity } from "./activity"
 import { Database } from "./database"
 
-/** Per-worktree scratch space for AgentDesk files (memory proposals); git-excluded. */
+/** Per-worktree AgentDesk context directory (compiled context.md); git-excluded. */
 export const AGENT_DIR = ".agentdesk"
 
 type Row = typeof workspaces.$inferSelect
 const toWorkspace = (r: Row): Workspace => ({
   id: r.id,
   projectId: r.projectId,
-  runId: r.runId,
+  nodeId: r.nodeId,
   branch: r.branch,
   path: r.path,
   baseCommit: r.baseCommit,
@@ -31,13 +30,12 @@ const toWorkspace = (r: Row): Workspace => ({
 
 export interface AllocateInput {
   readonly project: Project
-  readonly ticketId: string
-  readonly ticketIdentifier: string
-  readonly ticketTitle: string
-  readonly runId?: string
+  readonly nodeId?: string
+  readonly slug: string
+  /** Optional explicit base commit/ref (e.g. when forking a sibling POC variant from the same base). */
+  readonly baseRef?: string
 }
 
-/** Canonical form for comparing worktree paths (macOS /var → /private/var, trailing slashes). */
 export const canonicalPath = (p: string) => {
   try {
     return realpathSync(p)
@@ -46,45 +44,32 @@ export const canonicalPath = (p: string) => {
   }
 }
 
-/** The project's setup script, when it still has to run in this worktree. */
 export const pendingSetup = (workspace: Workspace, project: Project): string | undefined =>
   workspace.setupState === "pending" ? project.setupCommand?.trim() || undefined : undefined
 
 export interface SetupResult {
   readonly ok: boolean
-  /** null when the script timed out. */
   readonly exitCode: number | null
-  /** The end of stdout and stderr. */
   readonly output: string
   readonly durationMs: number
 }
 
-/** Long enough for a cold dependency install; a hung script fails the start instead of blocking it forever. */
 export const SETUP_TIMEOUT_MS = 20 * 60_000
 const SETUP_OUTPUT_CHARS = 8_000
 const tail = (s: string) => (s.length > SETUP_OUTPUT_CHARS ? `…${s.slice(-SETUP_OUTPUT_CHARS)}` : s)
 
 export interface WorkspacesShape {
-  /** Create a dedicated git worktree + branch for a ticket/run. */
+  /** Create a dedicated git worktree + branch for a project node or variant. */
   readonly allocate: (input: AllocateInput) => Effect.Effect<Workspace, Git.GitError | BadRequest | DbError>
-  /** Reuse the ticket's most recent active (non-run) workspace, or allocate a new one. */
-  readonly forTicket: (input: AllocateInput) => Effect.Effect<Workspace, Git.GitError | BadRequest | DbError>
-  /**
-   * Run the project's setup script in the worktree (see `pendingSetup`) with
-   * `AGENTDESK_WORKSPACE_PATH`, `AGENTDESK_ROOT_PATH` and `AGENTDESK_BRANCH` set. Success marks the
-   * worktree set up; a failure leaves it pending so the next start runs the script again.
-   */
+  /** Reuse the node's most recent active workspace, or allocate a new one. */
+  readonly forNode: (input: AllocateInput & { readonly nodeId: string }) => Effect.Effect<Workspace, Git.GitError | BadRequest | DbError>
+  readonly listForProject: (projectId: string) => Effect.Effect<ReadonlyArray<Workspace>, DbError>
   readonly runSetup: (workspace: Workspace, project: Project, command: string) => Effect.Effect<SetupResult, DbError>
   readonly get: (id: string) => Effect.Effect<Workspace, NotFound | DbError>
-  readonly latestForTicket: (ticketId: string) => Effect.Effect<Workspace | undefined, DbError>
-  /** Exclusive single-writer lock. Fails with Conflict if held by someone else. */
+  readonly latestForNode: (nodeId: string) => Effect.Effect<Workspace | undefined, DbError>
   readonly lock: (id: string, holder: string) => Effect.Effect<void, Conflict | DbError>
   readonly unlock: (id: string, holder: string) => Effect.Effect<void, DbError>
   readonly diff: (id: string) => Effect.Effect<Diff, NotFound | Git.GitError | DbError>
-  /**
-   * Remove the worktree. Refuses when it has uncommitted changes unless `force`.
-   * The branch is kept so committed work is never lost.
-   */
   readonly cleanup: (id: string, force?: boolean) => Effect.Effect<Workspace, NotFound | Conflict | Git.GitError | DbError>
 }
 
@@ -94,9 +79,7 @@ export const WorkspacesLive = Layer.effect(
   Workspaces,
   Effect.gen(function* () {
     const config = yield* DaemonConfig
-    const database = yield* Database
-    const { use } = database
-    const activity = yield* Activity
+    const { use } = yield* Database
     const withProcesses = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner)
     const projectRepo = (projectId: string) =>
       use((db) => db.select({ repoPath: projects.repoPath }).from(projects).where(eq(projects.id, projectId)).get()?.repoPath)
@@ -108,42 +91,35 @@ export const WorkspacesLive = Layer.effect(
 
     const allocate = Effect.fn("Workspaces.allocate")(function* (input: AllocateInput) {
       const { project } = input
-      yield* Effect.annotateCurrentSpan({ ticketId: input.ticketId, runId: input.runId ?? "", projectId: project.id })
+      yield* Effect.annotateCurrentSpan({ nodeId: input.nodeId ?? "", projectId: project.id })
       if (!(yield* Git.isRepository(project.repoPath))) {
         return yield* new BadRequest({ message: `Project repository is missing: ${project.repoPath}` })
       }
       const id = newId()
       const sid = shortId(id)
-      const branch = `agentdesk/${Git.slugify(input.ticketIdentifier, 20)}-${Git.slugify(input.ticketTitle, 30)}-${sid}`
+      const slug = Git.slugify(input.slug, 36) || "work"
+      const branch = `agentdesk/${project.key.toLowerCase()}-${slug}-${sid}`
       const dir = join(config.worktreesDir, project.key.toLowerCase())
       mkdirSync(dir, { recursive: true })
-      const path = join(dir, `${Git.slugify(input.ticketIdentifier, 20)}-${sid}`)
-      const base = yield* Git.revParse(project.repoPath, project.defaultBranch).pipe(
-        Effect.catch(() => Git.revParse(project.repoPath, "HEAD"))
-      )
+      const path = join(dir, `${slug}-${sid}`)
+      const baseRef = input.baseRef ?? project.defaultBranch
+      const base = yield* Git.revParse(project.repoPath, baseRef).pipe(Effect.catch(() => Git.revParse(project.repoPath, "HEAD")))
       yield* Git.worktreeAdd(project.repoPath, path, branch, base)
+      yield* Git.ensureExcluded(path, `/${AGENT_DIR}/`)
       const row: Row = {
         id,
         projectId: project.id,
-        runId: input.runId ?? null,
-        ticketId: input.ticketId,
+        nodeId: input.nodeId ?? null,
         branch,
         path,
         baseCommit: base,
         cleanupState: "active",
-        setupState: "pending",
+        setupState: project.setupCommand?.trim() ? "pending" : "done",
         lockedBy: null,
         createdAt: yield* nowIso
       }
       yield* use((db) => db.insert(workspaces).values(row).run())
       yield* Effect.annotateCurrentSpan({ branch, workspaceId: id })
-      yield* activity.record({
-        kind: "workspace.created",
-        message: `Worktree created on branch ${branch}`,
-        ticketId: input.ticketId,
-        runId: input.runId ?? null,
-        data: { path, branch, baseCommit: base }
-      })
       return toWorkspace(row)
     }, withProcesses)
 
@@ -167,34 +143,23 @@ export const WorkspacesLive = Layer.effect(
       }
       yield* Effect.annotateCurrentSpan({ exitCode: r.code ?? -1, durationMs: result.durationMs })
       if (result.ok) yield* use((db) => db.update(workspaces).set({ setupState: "done" }).where(eq(workspaces.id, ws.id)).run())
-      const row = yield* use((db) => db.select({ ticketId: workspaces.ticketId }).from(workspaces).where(eq(workspaces.id, ws.id)).get())
-      yield* activity.record({
-        kind: result.ok ? "workspace.setup" : "workspace.setup_failed",
-        message: result.ok
-          ? `Setup script finished in ${(result.durationMs / 1000).toFixed(1)}s`
-          : `Setup script ${r.code === null ? "timed out" : `failed with exit code ${r.code}`}`,
-        ticketId: row?.ticketId ?? null,
-        runId: ws.runId,
-        data: { command, exitCode: r.code, output: result.output }
-      })
       return result
     })
 
-    const latestRow = (ticketId: string) =>
+    const latestRow = (nodeId: string) =>
       use((db) =>
         db
           .select()
           .from(workspaces)
-          .where(and(eq(workspaces.ticketId, ticketId), eq(workspaces.cleanupState, "active")))
+          .where(and(eq(workspaces.nodeId, nodeId), eq(workspaces.cleanupState, "active")))
           .orderBy(desc(workspaces.createdAt))
           .limit(1)
           .get()
       )
 
-    const forTicket = Effect.fn("Workspaces.forTicket")(function* (input: AllocateInput) {
-      const existing = yield* latestRow(input.ticketId)
+    const forNode = Effect.fn("Workspaces.forNode")(function* (input: AllocateInput & { readonly nodeId: string }) {
+      const existing = yield* latestRow(input.nodeId)
       const ws = existing && !existing.lockedBy && existsSync(existing.path) ? toWorkspace(existing) : yield* allocate(input)
-      // Agents leave memory proposals in .agentdesk/; they must never show up as changes or get committed.
       yield* withProcesses(Git.ensureExcluded(ws.path, `/${AGENT_DIR}/`))
       return ws
     })
@@ -226,9 +191,7 @@ export const WorkspacesLive = Layer.effect(
       yield* Effect.annotateCurrentSpan({ workspaceId: id })
       const ws = yield* get(id)
       if (!existsSync(ws.path)) {
-        // Worktree removed: fall back to the branch in the main repo.
-        const row = yield* use((db) => db.select().from(workspaces).where(eq(workspaces.id, id)).get())
-        const repo = row ? yield* projectRepo(row.projectId) : undefined
+        const repo = yield* projectRepo(ws.projectId)
         if (!repo) return yield* new NotFound({ entity: "worktree", id })
         return yield* Git.git(repo, ["diff", "--no-color", `${ws.baseCommit}...${ws.branch}`]).pipe(
           Effect.map((patch): Diff => ({ branch: ws.branch, baseCommit: ws.baseCommit, headCommit: null, files: [], patch, commits: [] }))
@@ -242,7 +205,7 @@ export const WorkspacesLive = Layer.effect(
       const ws = yield* get(id)
       if (ws.cleanupState === "removed") return ws
       const row = yield* use((db) => db.select().from(workspaces).where(eq(workspaces.id, id)).get())
-      if (row?.lockedBy) return yield* new Conflict({ message: "Workspace is in use by an active session or run" })
+      if (row?.lockedBy) return yield* new Conflict({ message: "Workspace is in use" })
       if (existsSync(ws.path)) {
         if (!force && !(yield* Git.isClean(ws.path))) {
           return yield* new Conflict({ message: "Worktree has uncommitted changes; commit them or force cleanup" })
@@ -251,21 +214,19 @@ export const WorkspacesLive = Layer.effect(
         if (repo) yield* Git.worktreeRemove(repo, ws.path, force)
       }
       yield* use((db) => db.update(workspaces).set({ cleanupState: "removed" }).where(eq(workspaces.id, id)).run())
-      yield* activity.record({
-        kind: "workspace.removed",
-        message: `Worktree removed (branch ${ws.branch} kept)`,
-        ticketId: row?.ticketId ?? null,
-        runId: ws.runId
-      })
       return { ...ws, cleanupState: "removed" as const }
     }, withProcesses)
 
     return Workspaces.of({
       allocate,
-      forTicket,
+      forNode,
+      listForProject: (projectId) =>
+        use((db) =>
+          db.select().from(workspaces).where(eq(workspaces.projectId, projectId)).orderBy(desc(workspaces.createdAt)).all().map(toWorkspace)
+        ),
       runSetup,
       get,
-      latestForTicket: (ticketId) => latestRow(ticketId).pipe(Effect.map((r) => (r ? toWorkspace(r) : undefined))),
+      latestForNode: (nodeId) => latestRow(nodeId).pipe(Effect.map((r) => (r ? toWorkspace(r) : undefined))),
       lock,
       unlock,
       diff,

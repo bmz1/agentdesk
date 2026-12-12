@@ -1,15 +1,22 @@
 import { Schema } from "effect"
 import {
-  ApprovalDecision,
-  BoardStatus,
+  BeadsMode,
+  CitationKind,
+  EdgeRelation,
   GitProvider,
   HarnessId,
+  IntakeStatus,
+  NodeKind,
+  NodeStatus,
+  ObservedSessionState,
   PermissionMode,
-  Priority,
   ProjectStatus,
-  RunStatus,
-  SessionState,
-  StepState
+  SourceKind,
+  StewardJobKind,
+  StewardRunStatus,
+  StewardTrigger,
+  TimelineActor,
+  TimelineEventKind
 } from "./ids"
 
 const NullableString = Schema.NullOr(Schema.String)
@@ -22,13 +29,13 @@ export const Project = Schema.Struct({
   defaultBranch: Schema.String,
   gitProvider: GitProvider,
   defaultHarness: HarnessId,
-  defaultWorkflowId: NullableString,
-  permissionMode: PermissionMode,
-  inheritHarnessPermissions: Schema.Boolean,
+  stewardHarness: Schema.NullOr(HarnessId),
+  stewardModel: NullableString,
+  beadsMode: BeadsMode,
   testCommand: NullableString,
-  /** Shell script run once in every new worktree before an agent starts (install dependencies, copy .env, …). */
+  /** Shell script run once in every new worktree (install dependencies, copy .env, …). */
   setupCommand: NullableString,
-  /** The goal, feature or product this project works toward. Every agent in the project sees it. */
+  /** Living feature/project goal assembled from intakes and ongoing work. */
   brief: Schema.String,
   status: ProjectStatus,
   createdAt: Schema.String,
@@ -36,203 +43,237 @@ export const Project = Schema.Struct({
 })
 export type Project = typeof Project.Type
 
-/** Durable notes shared by every agent in a project, injected into each session's instructions. */
-export const ProjectMemory = Schema.Struct({
-  projectId: Schema.String,
-  content: Schema.String,
-  /** "user", or "agent:<session id>" for an approved proposal; null before anything was written. */
-  updatedBy: NullableString,
-  updatedAt: NullableString
-})
-export type ProjectMemory = typeof ProjectMemory.Type
-
-/** `details` of a "memory" approval: an agent's proposed replacement for the project memory. */
-export const MemoryProposal = Schema.Struct({
-  projectId: Schema.String,
-  sessionId: Schema.String,
-  previous: Schema.String,
-  content: Schema.String
-})
-export type MemoryProposal = typeof MemoryProposal.Type
-
-export const RunSummary = Schema.Struct({
-  id: Schema.String,
-  status: RunStatus,
-  activeStepId: NullableString,
-  needsInput: Schema.Boolean
-})
-export type RunSummary = typeof RunSummary.Type
-
-export const Ticket = Schema.Struct({
-  id: Schema.String,
-  projectId: Schema.String,
-  /** Per-project number. */
-  number: Schema.Number,
-  /** Human identifier: `<PROJECT>-<n>`. */
-  identifier: Schema.String,
-  title: Schema.String,
-  description: Schema.String,
-  acceptanceCriteria: Schema.String,
-  status: BoardStatus,
-  priority: Priority,
-  harness: Schema.NullOr(HarnessId),
-  /** Model for the ticket's harness; null uses the harness' own default. */
-  model: NullableString,
-  /** Reasoning effort for the ticket's harness; null uses the model's default. */
-  effort: NullableString,
-  /** Permission mode for the ticket's agents; null follows the project (or its harness defaults). */
-  permissionMode: Schema.NullOr(PermissionMode),
-  workflowId: NullableString,
-  labels: Schema.Array(Schema.String),
-  pinned: Schema.Boolean,
-  /** False for threads: conversations kept off the board until promoted. */
-  tracked: Schema.Boolean,
-  sortOrder: Schema.Number,
-  createdAt: Schema.String,
-  updatedAt: Schema.String,
-  lastActivityAt: Schema.String,
-  latestRun: Schema.NullOr(RunSummary),
-  activeSessionId: NullableString
-})
-export type Ticket = typeof Ticket.Type
-
-export const AgentSession = Schema.Struct({
-  id: Schema.String,
-  ticketId: Schema.String,
-  runId: NullableString,
-  stepRunId: NullableString,
-  harness: HarnessId,
-  providerSessionId: NullableString,
-  state: SessionState,
-  cwd: Schema.String,
-  pid: Schema.NullOr(Schema.Number),
-  lastEventId: Schema.Number,
-  /**
-   * One line on what a live session is doing right now ("Bash: pnpm test", "Approve Write: src/a.ts").
-   * Null once the process has ended. Pushed with every session notice, so lists never poll for it.
-   */
-  statusDetail: NullableString,
-  /** The latest prompt, reply, approval or error text (trimmed), for cards and lists. */
-  preview: NullableString,
-  /** Progress through the agent's latest plan or to-do list, when it keeps one. */
-  plan: Schema.optional(Schema.NullOr(Schema.Struct({ done: Schema.Number, total: Schema.Number, current: NullableString }))),
-  /** Totals over the session's turns. `costUsd` is null when the harness reports tokens only. */
-  usage: Schema.optional(
-    Schema.NullOr(Schema.Struct({ costUsd: Schema.NullOr(Schema.Number), inputTokens: Schema.Number, outputTokens: Schema.Number }))
-  ),
-  createdAt: Schema.String,
-  updatedAt: Schema.String
-})
-export type AgentSession = typeof AgentSession.Type
-
-export const StepRun = Schema.Struct({
-  id: Schema.String,
-  runId: Schema.String,
-  stepId: Schema.String,
-  stepIndex: Schema.Number,
-  kind: Schema.String,
-  attempt: Schema.Number,
-  state: StepState,
-  sessionId: NullableString,
-  idempotencyKey: Schema.String,
-  output: NullableString,
-  error: NullableString,
-  startedAt: NullableString,
-  finishedAt: NullableString
-})
-export type StepRun = typeof StepRun.Type
-
 export const Workspace = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
-  runId: NullableString,
+  nodeId: NullableString,
   branch: Schema.String,
   path: Schema.String,
   baseCommit: Schema.String,
   cleanupState: Schema.Literals(["active", "retained", "removed"]),
-  /** "pending" until the project's setup script has succeeded in this worktree. */
   setupState: Schema.Literals(["pending", "done"]),
   createdAt: Schema.String
 })
 export type Workspace = typeof Workspace.Type
 
-export const Artifact = Schema.Struct({
+export const Citation = Schema.Struct({
+  kind: CitationKind,
+  ref: Schema.NonEmptyString,
+  excerpt: Schema.optional(Schema.String)
+})
+export type Citation = typeof Citation.Type
+
+export const ProjectNode = Schema.Struct({
   id: Schema.String,
-  runId: Schema.String,
-  stepRunId: NullableString,
-  type: Schema.String,
-  name: Schema.String,
-  path: NullableString,
-  content: NullableString,
-  sha256: NullableString,
-  gitCommit: NullableString,
-  url: NullableString,
+  projectId: Schema.String,
+  kind: NodeKind,
+  status: NodeStatus,
+  title: Schema.String,
+  summary: Schema.String,
+  outcomeReason: NullableString,
+  workspaceId: NullableString,
+  branch: NullableString,
+  baseCommit: NullableString,
+  headCommit: NullableString,
+  harness: Schema.NullOr(HarnessId),
+  externalRef: NullableString,
+  verifiedAt: NullableString,
+  sortOrder: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String
+})
+export type ProjectNode = typeof ProjectNode.Type
+
+export const NodeEdge = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  fromNodeId: Schema.String,
+  toNodeId: Schema.String,
+  relation: EdgeRelation,
   createdAt: Schema.String
 })
-export type Artifact = typeof Artifact.Type
+export type NodeEdge = typeof NodeEdge.Type
 
-export const WorkflowRun = Schema.Struct({
-  id: Schema.String,
-  ticketId: Schema.String,
-  workflowId: Schema.String,
-  workflowVersion: Schema.Number,
-  status: RunStatus,
-  activeStepId: NullableString,
-  workspaceId: NullableString,
-  error: NullableString,
-  createdAt: Schema.String,
-  startedAt: NullableString,
-  finishedAt: NullableString
+export const ProjectGraph = Schema.Struct({
+  projectId: Schema.String,
+  nodes: Schema.Array(ProjectNode),
+  edges: Schema.Array(NodeEdge),
+  unblockedTaskIds: Schema.Array(Schema.String)
 })
-export type WorkflowRun = typeof WorkflowRun.Type
+export type ProjectGraph = typeof ProjectGraph.Type
 
-export const WorkflowRunDetail = Schema.Struct({
-  ...WorkflowRun.fields,
-  steps: Schema.Array(StepRun),
-  plan: Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String, name: Schema.String })),
-  workspace: Schema.NullOr(Workspace),
-  artifacts: Schema.Array(Artifact),
-  approvals: Schema.Array(Schema.suspend(() => Approval))
-})
-export type WorkflowRunDetail = typeof WorkflowRunDetail.Type
-
-export const Approval = Schema.Struct({
+export const ResearchItem = Schema.Struct({
   id: Schema.String,
-  ticketId: Schema.String,
-  runId: NullableString,
-  stepRunId: NullableString,
-  sessionId: NullableString,
-  kind: Schema.Literals(["tool", "question", "workflow_step", "pull_request", "memory"]),
+  projectId: Schema.String,
+  nodeId: NullableString,
   title: Schema.String,
-  details: Schema.Unknown,
-  decision: Schema.NullOr(ApprovalDecision),
-  actor: NullableString,
+  finding: Schema.String,
+  citations: Schema.Array(Citation),
+  sourceHarness: Schema.NullOr(HarnessId),
+  sourceSessionId: NullableString,
+  stale: Schema.Boolean,
   createdAt: Schema.String,
-  decidedAt: NullableString
+  updatedAt: Schema.String
 })
-export type Approval = typeof Approval.Type
+export type ResearchItem = typeof ResearchItem.Type
 
-export const ActivityEvent = Schema.Struct({
+export const ProjectIntake = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  rawInput: Schema.String,
+  status: IntakeStatus,
+  stewardRunId: NullableString,
+  createdAt: Schema.String,
+  assembledAt: NullableString
+})
+export type ProjectIntake = typeof ProjectIntake.Type
+
+export const PinnedSource = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  intakeId: NullableString,
+  kind: SourceKind,
+  title: Schema.String,
+  ref: Schema.String,
+  summary: Schema.String,
+  rawSnapshot: Schema.String,
+  snapshotHash: NullableString,
+  lastSyncedAt: NullableString,
+  driftDetected: Schema.Boolean,
+  driftSummary: NullableString,
+  createdAt: Schema.String,
+  updatedAt: Schema.String
+})
+export type PinnedSource = typeof PinnedSource.Type
+
+export const ObservedSession = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  nodeId: NullableString,
+  harness: HarnessId,
+  externalSessionId: Schema.String,
+  cwd: Schema.String,
+  branch: NullableString,
+  transcriptPath: NullableString,
+  state: ObservedSessionState,
+  lastHookEvent: NullableString,
+  lastDigestCursor: Schema.Number,
+  summary: Schema.String,
+  startedAt: Schema.String,
+  lastActivityAt: Schema.String
+})
+export type ObservedSession = typeof ObservedSession.Type
+
+export const TimelineEvent = Schema.Struct({
   id: Schema.Number,
-  ticketId: NullableString,
-  runId: NullableString,
-  kind: Schema.String,
-  actor: Schema.String,
-  message: Schema.String,
-  data: Schema.Unknown,
+  projectId: Schema.String,
+  nodeId: NullableString,
+  kind: TimelineEventKind,
+  actor: TimelineActor,
+  harness: Schema.NullOr(HarnessId),
+  title: Schema.String,
+  detail: Schema.String,
+  citations: Schema.Array(Citation),
   at: Schema.String
 })
-export type ActivityEvent = typeof ActivityEvent.Type
+export type TimelineEvent = typeof TimelineEvent.Type
 
-export const WorkflowDefinitionSummary = Schema.Struct({
-  id: Schema.String,
-  version: Schema.Number,
-  name: Schema.String,
-  yaml: Schema.String,
-  steps: Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String, name: Schema.String })),
-  createdAt: Schema.String
+export const StewardUsage = Schema.Struct({
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  costUsd: Schema.NullOr(Schema.Number)
 })
-export type WorkflowDefinitionSummary = typeof WorkflowDefinitionSummary.Type
+export type StewardUsage = typeof StewardUsage.Type
+
+export const StewardRun = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  nodeId: NullableString,
+  job: StewardJobKind,
+  trigger: StewardTrigger,
+  harness: HarnessId,
+  model: NullableString,
+  status: StewardRunStatus,
+  inputSummary: Schema.String,
+  mutationsCount: Schema.Number,
+  usage: Schema.NullOr(StewardUsage),
+  error: NullableString,
+  startedAt: Schema.String,
+  finishedAt: NullableString
+})
+export type StewardRun = typeof StewardRun.Type
+
+/** Validated structured mutation output produced by the headless Steward agent. */
+export const StewardPatch = Schema.Struct({
+  brief: Schema.optional(Schema.String),
+  upsertSources: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: SourceKind,
+        ref: Schema.NonEmptyString,
+        title: Schema.NonEmptyString,
+        summary: Schema.String,
+        rawSnapshot: Schema.optional(Schema.String),
+        driftSummary: Schema.optional(NullableString)
+      })
+    )
+  ),
+  upsertResearch: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        nodeId: Schema.optional(NullableString),
+        title: Schema.NonEmptyString,
+        finding: Schema.NonEmptyString,
+        citations: Schema.NonEmptyArray(Citation)
+      })
+    )
+  ),
+  upsertNodes: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optional(Schema.String),
+        kind: NodeKind,
+        status: Schema.optional(NodeStatus),
+        title: Schema.NonEmptyString,
+        summary: Schema.optional(Schema.String),
+        outcomeReason: Schema.optional(NullableString),
+        parentId: Schema.optional(NullableString),
+        externalRef: Schema.optional(NullableString)
+      })
+    )
+  ),
+  addEdges: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        fromNodeId: Schema.NonEmptyString,
+        toNodeId: Schema.NonEmptyString,
+        relation: EdgeRelation
+      })
+    )
+  ),
+  timeline: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: TimelineEventKind,
+        nodeId: Schema.optional(NullableString),
+        title: Schema.NonEmptyString,
+        detail: Schema.optional(Schema.String),
+        citations: Schema.optional(Schema.Array(Citation))
+      })
+    )
+  )
+})
+export type StewardPatch = typeof StewardPatch.Type
+
+export const CompiledContext = Schema.Struct({
+  projectId: Schema.String,
+  nodeId: NullableString,
+  branch: NullableString,
+  content: Schema.String,
+  charCount: Schema.Number,
+  updatedAt: Schema.String
+})
+export type CompiledContext = typeof CompiledContext.Type
 
 export const HarnessModel = Schema.Struct({
   /** Value passed to the harness (alias, model id, or `provider/model` for OpenCode). */
@@ -246,21 +287,13 @@ export const HarnessModel = Schema.Struct({
 })
 export type HarnessModel = typeof HarnessModel.Type
 
-/** What a harness really does with AgentDesk's settings, so the UI only offers what takes effect. */
 export const HarnessCapabilities = Schema.Struct({
-  /** How "plan" mode is enforced: the harness' own planning mode, or only a read-only sandbox. */
   planMode: Schema.Literals(["native", "read_only"]),
-  /** How "accept edits" is enforced: natively, or by AgentDesk auto-approving edit requests. */
   acceptEdits: Schema.Literals(["native", "auto_approved"]),
-  /** Effort changes apply to a running agent (otherwise it restarts with the new effort). */
   liveEffort: Schema.Boolean,
-  /** Approvals can be allowed for the rest of the session. */
   allowForSession: Schema.Boolean,
-  /** The agent can ask questions the user answers in AgentDesk. */
   questions: Schema.Boolean,
-  /** Turns report their cost in USD (otherwise tokens only). */
   cost: Schema.Boolean,
-  /** The harness reports subscription rate limits. */
   rateLimits: Schema.Boolean
 })
 export type HarnessCapabilities = typeof HarnessCapabilities.Type
@@ -272,11 +305,8 @@ export const HarnessDetection = Schema.Struct({
   version: Schema.optional(Schema.String),
   binary: Schema.optional(Schema.String),
   detail: Schema.optional(Schema.String),
-  /** Models the harness offers; empty or missing means free-form entry only. */
   models: Schema.optional(Schema.Array(HarnessModel)),
-  /** Reasoning effort levels for every model of the harness. Missing: per model, or unsupported. */
   efforts: Schema.optional(Schema.Array(Schema.String)),
-  /** Name of the model the harness uses when none is chosen ("Opus 5.5"), when it says. */
   defaultModel: Schema.optional(Schema.String),
   capabilities: Schema.optional(HarnessCapabilities)
 })
@@ -288,8 +318,8 @@ export const DaemonInfo = Schema.Struct({
   startedAt: Schema.String,
   dataDir: Schema.String,
   persistent: Schema.Boolean,
-  activeSessions: Schema.Number,
-  activeRuns: Schema.Number
+  activeStewardRuns: Schema.Number,
+  observedSessions: Schema.Number
 })
 export type DaemonInfo = typeof DaemonInfo.Type
 
@@ -310,33 +340,7 @@ export const Diff = Schema.Struct({
 })
 export type Diff = typeof Diff.Type
 
-/** Files of a ticket's working tree (its worktree, or the project repo before an agent starts). */
-export const FileTree = Schema.Struct({
-  root: Schema.String,
-  /** "worktree" once an agent has created the ticket's branch, else "repository". */
-  origin: Schema.Literals(["worktree", "repository"]),
-  /** Tracked and untracked, non-ignored files; `status` is the git porcelain code when changed. */
-  files: Schema.Array(Schema.Struct({ path: Schema.String, status: Schema.optional(Schema.String) })),
-  truncated: Schema.Boolean
-})
-export type FileTree = typeof FileTree.Type
-
-export const FileContent = Schema.Struct({
-  path: Schema.String,
-  size: Schema.Number,
-  binary: Schema.Boolean,
-  /** True when only the first part of a large file is returned. */
-  truncated: Schema.Boolean,
-  content: Schema.String,
-  /** SHA-256 of the bytes on disk; send it back as `baseVersion` when saving. */
-  version: Schema.String,
-  /** False for binary, truncated, or secret-redacted files, which cannot be saved round-trip. */
-  editable: Schema.Boolean,
-  readonlyReason: Schema.optional(Schema.String)
-})
-export type FileContent = typeof FileContent.Type
-
-/** Daemon-owned launch defaults, applied to future sessions and workflow steps. */
+/** Daemon-owned launch defaults for Steward runs. */
 export const HarnessDefaults = Schema.Struct({
   model: Schema.NullOr(Schema.String.check(Schema.isMaxLength(500))),
   permissionMode: PermissionMode,

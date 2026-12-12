@@ -3,60 +3,79 @@ import { Schema } from "effect"
 export const HarnessId = Schema.Literals(["claude", "codex", "opencode", "mock"])
 export type HarnessId = typeof HarnessId.Type
 
-export const BoardStatus = Schema.Literals(["todo", "in_progress", "in_review", "blocked", "done"])
-export type BoardStatus = typeof BoardStatus.Type
-export const BOARD_STATUSES: ReadonlyArray<BoardStatus> = ["todo", "in_progress", "in_review", "blocked", "done"]
-
-export const Priority = Schema.Literals(["none", "low", "medium", "high", "urgent"])
-export type Priority = typeof Priority.Type
-
 export const GitProvider = Schema.Literals(["github", "gitlab", "none"])
 export type GitProvider = typeof GitProvider.Type
-
-export const SessionState = Schema.Literals([
-  "starting",
-  "running",
-  "idle",
-  "waiting_for_approval",
-  "completed",
-  "failed",
-  "interrupted",
-  "closed"
-])
-export type SessionState = typeof SessionState.Type
-/** States in which a harness process is (or is about to be) attached to the session. */
-export const LIVE_SESSION_STATES: ReadonlyArray<SessionState> = ["starting", "running", "waiting_for_approval", "idle"]
-
-export const RunStatus = Schema.Literals([
-  "queued",
-  "preparing",
-  "running",
-  "waiting_for_approval",
-  "retrying",
-  "completed",
-  "failed",
-  "cancelled",
-  "interrupted"
-])
-export type RunStatus = typeof RunStatus.Type
-
-export const StepState = Schema.Literals([
-  "pending",
-  "running",
-  "waiting_for_approval",
-  "completed",
-  "failed",
-  "skipped",
-  "cancelled",
-  "interrupted"
-])
-export type StepState = typeof StepState.Type
-
-export const ApprovalDecision = Schema.Literals(["allow", "deny"])
-export type ApprovalDecision = typeof ApprovalDecision.Type
 
 export const ProjectStatus = Schema.Literals(["active", "paused", "done"])
 export type ProjectStatus = typeof ProjectStatus.Type
 
 export const PermissionMode = Schema.Literals(["ask", "accept_edits", "auto", "plan", "unrestricted"])
 export type PermissionMode = typeof PermissionMode.Type
+
+export const ApprovalDecision = Schema.Literals(["allow", "deny"])
+export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const BeadsMode = Schema.Literals(["off", "auto", "enabled"])
+export type BeadsMode = typeof BeadsMode.Type
+
+export const NodeKind = Schema.Literals(["goal", "exploration", "variant", "task", "decision", "dead_end"])
+export type NodeKind = typeof NodeKind.Type
+
+export const NodeStatus = Schema.Literals(["open", "active", "ready", "merged", "parked", "dead_end", "done"])
+export type NodeStatus = typeof NodeStatus.Type
+
+export const EdgeRelation = Schema.Literals(["parent", "depends_on", "blocks", "forked_from", "supersedes", "informs"])
+export type EdgeRelation = typeof EdgeRelation.Type
+
+export const CitationKind = Schema.Literals(["file", "commit", "url", "session", "source"])
+export type CitationKind = typeof CitationKind.Type
+
+export const IntakeStatus = Schema.Literals(["pending", "processing", "assembled", "failed"])
+export type IntakeStatus = typeof IntakeStatus.Type
+
+export const SourceKind = Schema.Literals(["jira", "confluence", "slack", "github", "linear", "url", "note"])
+export type SourceKind = typeof SourceKind.Type
+
+export const ObservedSessionState = Schema.Literals(["active", "idle", "ended"])
+export type ObservedSessionState = typeof ObservedSessionState.Type
+
+export const TimelineEventKind = Schema.Literals([
+  "intake_submitted",
+  "context_assembled",
+  "source_synced",
+  "source_drifted",
+  "session_started",
+  "session_digested",
+  "research_captured",
+  "variant_forked",
+  "variant_decided",
+  "commit_landed",
+  "task_updated",
+  "context_compiled",
+  "steward_run"
+])
+export type TimelineEventKind = typeof TimelineEventKind.Type
+
+export const TimelineActor = Schema.Literals(["user", "steward", "hook", "git"])
+export type TimelineActor = typeof TimelineActor.Type
+
+export const StewardJobKind = Schema.Literals(["assemble", "refresh_sources", "digest", "reconcile", "decompose", "compare"])
+export type StewardJobKind = typeof StewardJobKind.Type
+
+export const StewardTrigger = Schema.Literals([
+  "intake",
+  "manual",
+  "scheduled_refresh",
+  "hook_precompact",
+  "hook_stop",
+  "hook_session_end",
+  "git_commit",
+  "cli"
+])
+export type StewardTrigger = typeof StewardTrigger.Type
+
+export const StewardRunStatus = Schema.Literals(["queued", "running", "completed", "failed", "cancelled"])
+export type StewardRunStatus = typeof StewardRunStatus.Type
+
+export const HookEventKind = Schema.Literals(["session_start", "pre_compact", "stop", "session_end", "git_commit"])
+export type HookEventKind = typeof HookEventKind.Type

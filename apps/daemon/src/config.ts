@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 
@@ -10,22 +10,19 @@ export interface DaemonConfigShape {
   readonly dataDir: string
   readonly dbPath: string
   readonly worktreesDir: string
-  readonly artifactsDir: string
   readonly host: string
   readonly port: number
   /** Per-install secret required on every API request. Redacted so it never lands in logs or spans. */
   readonly token: Redacted.Redacted<string>
   readonly allowedOrigins: ReadonlyArray<string>
-  /** True when supervised by launchd/systemd so it survives the desktop app quitting. */
+  /** True when supervised by launchd/systemd. */
   readonly persistent: boolean
-  readonly maxConcurrentRuns: number
-  readonly maxRunsPerProject: number
-  readonly workflowsDir: string
-  readonly promptsDir: string
   /** Command prefix confining harness processes; required for "unrestricted" mode. `{cwd}` is substituted. */
   readonly sandboxPrefix: ReadonlyArray<string> | undefined
-  /** Agent event transcripts of ended sessions older than this are pruned (audit activity is kept). */
+  /** Retention window for ended observed sessions and completed steward runs. */
   readonly retentionDays: number
+  /** Built `@agentdesk/web` static bundle served at `/` when present. */
+  readonly webDistDir: string | undefined
   readonly logFile: string | undefined
   /** OTLP/HTTP collector base URL; tracing export is enabled when set. */
   readonly otlpEndpoint: string | undefined
@@ -36,11 +33,10 @@ export type ConfigOverrides = Partial<Omit<DaemonConfigShape, "token">> & { read
 
 export class DaemonConfig extends Context.Service<DaemonConfig, DaemonConfigShape>()("agentdesk/DaemonConfig") {}
 
-export const VERSION = "0.1.0"
+export const VERSION = "0.2.0"
 
 export const defaultDataDir = () => process.env.AGENTDESK_HOME ?? join(homedir(), ".agentdesk")
 
-/** Connection file the desktop shell reads to find and authenticate to the daemon. */
 export interface ConnectionFile {
   readonly url: string
   readonly token: string
@@ -57,10 +53,8 @@ export const parseSandbox = (raw: string | undefined): ReadonlyArray<string> | u
   return raw.trim().split(/\s+/)
 }
 
-/** Environment-driven settings, declared with the Effect Config module (validated, typed, defaulted). */
 const EnvConfig = Config.all({
   home: Config.String("AGENTDESK_HOME").pipe(Config.withDefault(join(homedir(), ".agentdesk"))),
-  // 0 = ephemeral port (tests, embedded use); otherwise a regular TCP port.
   port: Config.schema(
     Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 65535 })),
     "AGENTDESK_PORT"
@@ -68,12 +62,9 @@ const EnvConfig = Config.all({
   token: Config.Redacted("AGENTDESK_TOKEN").pipe(Config.option),
   allowedOrigins: Config.String("AGENTDESK_ALLOWED_ORIGINS").pipe(Config.withDefault("")),
   persistent: Config.String("AGENTDESK_PERSISTENT").pipe(Config.withDefault("0")),
-  maxRuns: Config.Int("AGENTDESK_MAX_RUNS").pipe(Config.withDefault(3)),
-  maxRunsPerProject: Config.Int("AGENTDESK_MAX_RUNS_PER_PROJECT").pipe(Config.withDefault(2)),
-  workflowsDir: Config.String("AGENTDESK_WORKFLOWS_DIR").pipe(Config.option),
-  promptsDir: Config.String("AGENTDESK_PROMPTS_DIR").pipe(Config.option),
   sandbox: Config.String("AGENTDESK_SANDBOX_CMD").pipe(Config.option),
   retentionDays: Config.Int("AGENTDESK_RETENTION_DAYS").pipe(Config.withDefault(90)),
+  webDistDir: Config.String("AGENTDESK_WEB_DIR").pipe(Config.option),
   otlpEndpoint: Config.String("OTEL_EXPORTER_OTLP_ENDPOINT").pipe(Config.option)
 })
 
@@ -85,12 +76,16 @@ const loadOrCreateToken = (dataDir: string): string => {
   return token
 }
 
-/** Resolve configuration from the environment (via Config) plus explicit overrides, and prepare the data dir. */
+const detectWebDistDir = (): string | undefined => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const candidates = [resolve(here, "../../web/dist"), resolve(here, "../../../apps/web/dist")]
+  return candidates.find((dir) => existsSync(join(dir, "index.html")))
+}
+
 export const loadConfig = Effect.fn("DaemonConfig.load")(function* (overrides: ConfigOverrides = {}) {
   const env = yield* EnvConfig
   const dataDir = overrides.dataDir ?? env.home
   const worktreesDir = overrides.worktreesDir ?? join(dataDir, "worktrees")
-  const artifactsDir = overrides.artifactsDir ?? join(dataDir, "artifacts")
   yield* Effect.sync(() => {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 })
     try {
@@ -99,7 +94,6 @@ export const loadConfig = Effect.fn("DaemonConfig.load")(function* (overrides: C
       /* best effort */
     }
     mkdirSync(worktreesDir, { recursive: true })
-    mkdirSync(artifactsDir, { recursive: true })
   })
   const token =
     overrides.token !== undefined
@@ -107,31 +101,38 @@ export const loadConfig = Effect.fn("DaemonConfig.load")(function* (overrides: C
       : Option.isSome(env.token)
         ? env.token.value
         : Redacted.make(yield* Effect.sync(() => loadOrCreateToken(dataDir)))
+  const port = overrides.port ?? env.port
+  const extraOrigins = env.allowedOrigins
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const webDistDir =
+    "webDistDir" in overrides
+      ? overrides.webDistDir
+      : Option.isSome(env.webDistDir)
+        ? env.webDistDir.value
+        : yield* Effect.sync(detectWebDistDir)
+
   return {
     version: VERSION,
     dataDir,
     dbPath: overrides.dbPath ?? join(dataDir, "agentdesk.db"),
     worktreesDir,
-    artifactsDir,
     host: "127.0.0.1",
-    port: overrides.port ?? env.port,
+    port,
     token,
     allowedOrigins: overrides.allowedOrigins ?? [
       "http://localhost:5173",
       "http://127.0.0.1:5173",
-      "file://",
-      "null",
-      ...env.allowedOrigins.split(",").filter(Boolean)
+      `http://127.0.0.1:${port}`,
+      `http://localhost:${port}`,
+      ...extraOrigins
     ],
     persistent: overrides.persistent ?? env.persistent === "1",
-    maxConcurrentRuns: overrides.maxConcurrentRuns ?? env.maxRuns,
-    maxRunsPerProject: overrides.maxRunsPerProject ?? env.maxRunsPerProject,
-    workflowsDir:
-      overrides.workflowsDir ?? Option.getOrElse(env.workflowsDir, () => fileURLToPath(new URL("../../../workflows", import.meta.url))),
-    promptsDir: overrides.promptsDir ?? Option.getOrElse(env.promptsDir, () => fileURLToPath(new URL("../../../prompts", import.meta.url))),
-    sandboxPrefix: overrides.sandboxPrefix ?? parseSandbox(Option.getOrUndefined(env.sandbox)),
+    sandboxPrefix: "sandboxPrefix" in overrides ? overrides.sandboxPrefix : parseSandbox(Option.getOrUndefined(env.sandbox)),
     retentionDays: overrides.retentionDays ?? env.retentionDays,
-    logFile: "logFile" in overrides ? overrides.logFile : join(dataDir, "logs", "daemon.log"),
+    webDistDir,
+    logFile: "logFile" in overrides ? overrides.logFile : join(dataDir, "daemon.log"),
     otlpEndpoint: "otlpEndpoint" in overrides ? overrides.otlpEndpoint : Option.getOrUndefined(env.otlpEndpoint)
   } satisfies DaemonConfigShape
 })

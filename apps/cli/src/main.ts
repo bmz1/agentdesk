@@ -1,49 +1,27 @@
 import { parseArgs } from "node:util"
-import { CliError, type Client, discover, Exit, makeClient } from "./client"
+import { CliError, type Client, type Connection, discover, Exit, makeClient } from "./client"
 import * as commands from "./commands"
 import { INSTRUCTIONS, installSkill, SKILL_FILE, skillStatus } from "./skill"
 
 const USAGE = `usage: agentdesk <command> [options]
 
-  status                       daemon info
-  projects                     list projects
-  new <prompt>                 start a thread   [--project KEY] [--title T] [--harness H] [--wait] [--timeout S]
-  ls                           list sessions    [--active] [--attention]
-  show <session>               one session
-  send <session> <text>        follow-up prompt [--wait] [--timeout S]
-  wait <session>               wait for the current turn [--timeout S]
-  interrupt <session>          interrupt the current turn
-  stop <session>               stop the agent process
-  approvals                    pending approvals
-  approve <approval>           allow           [--note N] [--for-session]
-  deny <approval>              deny            [--note N]
-  answer <question> <answer>…  answer an agent's question(s), one answer per question
-  events                       NDJSON change stream [--session S] [--replay]
-  skill                        print instructions for agents
-  skill setup                  install the Claude Code skill [--local] [--dir D]
+  status                 daemon info
+  projects               list registered projects
+  ui                     print the local Companion Lens URL
+  events                 NDJSON change stream
+  skill                  print instructions for harnesses
+  skill setup            install the project-local Claude Code skill [--dir D]
   skill status | show
 
 global: --json  machine-readable output
 
 exit codes: 0 ok, 1 failed, 2 usage, 3 target missing/ambiguous, 4 daemon unreachable,
-            5 agent waiting for approval, 130 interrupted`
+            130 interrupted`
 
 const OPTIONS = {
   json: { type: "boolean" },
   help: { type: "boolean", short: "h" },
-  active: { type: "boolean" },
-  attention: { type: "boolean" },
-  project: { type: "string", short: "p" },
-  title: { type: "string" },
-  harness: { type: "string" },
-  wait: { type: "boolean", short: "w" },
-  timeout: { type: "string" },
-  note: { type: "string" },
-  session: { type: "string", short: "s" },
-  replay: { type: "boolean" },
-  dir: { type: "string" },
-  local: { type: "boolean" },
-  "for-session": { type: "boolean" }
+  dir: { type: "string" }
 } as const
 
 export interface Io {
@@ -54,6 +32,7 @@ export interface Io {
   readonly signal: AbortSignal
   /** Overridable for tests. */
   readonly client?: () => Client
+  readonly connection?: () => Connection
 }
 
 const usage = (message: string) => new CliError(`${message}\n\n${USAGE}`, Exit.usage)
@@ -73,112 +52,76 @@ export const run = async (argv: ReadonlyArray<string>, io: Io): Promise<number> 
     return o.help ? Exit.ok : Exit.usage
   }
   const out: commands.Output = { json: !!o.json, write: io.stdout }
-  const timeoutSec = o.timeout !== undefined ? Number(o.timeout) : undefined
-  const client = () => (io.client ?? (() => makeClient(discover(io.env))))()
-  const arg = (name: string) => {
-    const value = rest[0]
-    if (!value) throw usage(`${command}: missing <${name}>`)
-    return value
-  }
-  const text = (name: string, from = 0) => {
-    const value = rest.slice(from).join(" ").trim()
-    if (!value) throw usage(`${command}: missing <${name}>`)
-    return value
-  }
+  const connection = () => (io.connection ?? (() => discover(io.env)))()
+  const client = () => (io.client ?? (() => makeClient(connection())))()
 
   try {
-    if (timeoutSec !== undefined && !(timeoutSec > 0)) throw usage("--timeout must be a positive number of seconds")
     switch (command) {
       case "status":
         return await commands.status(client(), out)
       case "projects":
         return await commands.projects(client(), out)
-      case "ls":
-        return await commands.ls(client(), out, { active: o.active, attention: o.attention })
-      case "show":
-        return await commands.show(client(), out, arg("session"))
-      case "new":
-        return await commands.newThread(
-          client(),
-          out,
-          text("prompt"),
-          { project: o.project, title: o.title, harness: o.harness, wait: o.wait, timeoutSec },
-          io.cwd
-        )
-      case "send":
-        return await commands.send(client(), out, arg("session"), text("text", 1), { wait: o.wait, timeoutSec })
-      case "wait":
-        return await commands.wait(client(), out, arg("session"), { timeoutSec })
-      case "interrupt":
-      case "stop":
-        return await commands.control(client(), out, arg("session"), command)
-      case "approvals":
-        return await commands.approvals(client(), out)
-      case "approve":
-      case "deny":
-        return await commands.decide(client(), out, arg("approval"), command === "approve" ? "allow" : "deny", o.note, io.env, {
-          session: o["for-session"]
-        })
-      case "answer": {
-        if (rest.length < 2) throw usage("answer: missing <question> <answer>")
-        return await commands.answer(client(), out, rest[0]!, rest.slice(1), io.env)
+      case "ui": {
+        const url = commands.uiUrl(connection())
+        out.write(out.json ? JSON.stringify({ url }) : url)
+        return Exit.ok
       }
       case "events":
-        return await commands.events(client(), out, { session: o.session, replay: o.replay }, io.signal)
+        return await commands.events(client(), out, io.signal)
       case "skill": {
         const sub = rest[0]
-        const where = { project: o.local, dir: o.dir, cwd: io.cwd, home: io.env.HOME }
+        const opts = { dir: o.dir, cwd: io.cwd }
         if (!sub) {
-          io.stdout(INSTRUCTIONS)
+          out.write(INSTRUCTIONS.trimEnd())
           return Exit.ok
         }
         if (sub === "show") {
-          io.stdout(SKILL_FILE)
+          out.write(SKILL_FILE.trimEnd())
           return Exit.ok
         }
         if (sub === "status") {
-          const s = skillStatus(where)
-          io.stdout(out.json ? JSON.stringify(s) : `${s.installed ? (s.current ? "installed" : "outdated") : "not installed"}: ${s.path}`)
+          const s = skillStatus(opts)
+          out.write(out.json ? JSON.stringify(s) : `${s.installed ? (s.current ? "installed" : "outdated") : "not installed"}  ${s.path}`)
           return Exit.ok
         }
         if (sub === "setup") {
-          const r = installSkill(where)
-          io.stdout(out.json ? JSON.stringify(r) : `${r.changed ? "Installed" : "Already up to date"}: ${r.path}`)
+          const r = installSkill(opts)
+          out.write(out.json ? JSON.stringify(r) : `${r.changed ? "installed" : "already current"}  ${r.path}`)
           return Exit.ok
         }
-        throw usage(`skill: unknown subcommand "${sub}"`)
+        throw usage(`unknown skill subcommand "${sub}"`)
       }
       default:
         throw usage(`unknown command "${command}"`)
     }
   } catch (e) {
     if (e instanceof CliError) {
-      if (out.json && e.code !== Exit.usage)
-        io.stdout(JSON.stringify({ error: e.message, exitCode: e.code, ...(e.details !== undefined && { details: e.details }) }))
+      if (o.json) io.stdout(JSON.stringify({ error: e.message, exitCode: e.code, details: e.details }))
       else io.stderr(e.message)
       return e.code
     }
-    io.stderr(`agentdesk: ${(e as Error).stack ?? String(e)}`)
+    const message = e instanceof Error ? e.message : String(e)
+    if (o.json) io.stdout(JSON.stringify({ error: message, exitCode: Exit.failed }))
+    else io.stderr(message)
     return Exit.failed
   }
 }
 
-const isEntry = () => {
+const isMain = () => {
   const entry = process.argv[1]
-  return !!entry && /(?:^|[/\\])(?:main\.(?:ts|js)|agentdesk)$/.test(entry)
+  return Boolean(entry && (entry.endsWith("/main.ts") || entry.endsWith("/main.js") || entry.endsWith("/agentdesk")))
 }
 
-if (isEntry()) {
-  const controller = new AbortController()
-  process.once("SIGINT", () => controller.abort())
-  process.once("SIGTERM", () => controller.abort())
+if (isMain()) {
+  const ac = new AbortController()
+  process.on("SIGINT", () => ac.abort())
+  process.on("SIGTERM", () => ac.abort())
   const code = await run(process.argv.slice(2), {
-    stdout: (line) => process.stdout.write(line + "\n"),
-    stderr: (line) => process.stderr.write(line + "\n"),
+    stdout: (l) => console.log(l),
+    stderr: (l) => console.error(l),
     env: process.env,
-    // `pnpm agentdesk …` runs in apps/cli; INIT_CWD is where the user typed it.
-    cwd: process.env.INIT_CWD ?? process.cwd(),
-    signal: controller.signal
+    cwd: process.cwd(),
+    signal: ac.signal
   })
-  process.exit(controller.signal.aborted && code === Exit.ok ? Exit.interrupted : code)
+  process.exit(code)
 }

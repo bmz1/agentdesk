@@ -1,16 +1,16 @@
-import { agentEvents, agentSessions } from "@agentdesk/db"
-import { and, inArray, lt } from "drizzle-orm"
+import { observedSessions, stewardRuns } from "@agentdesk/db"
+import { and, eq, inArray, lt } from "drizzle-orm"
 import { Clock, Context, Duration, Effect, Layer, Schedule } from "effect"
 import { DaemonConfig } from "../config"
 import type { DbError } from "../errors"
 import { Database } from "./database"
 
 export interface MaintenanceShape {
-  /** Prune transcripts of sessions that ended before the retention window. Returns deleted event count. */
-  readonly pruneTranscripts: Effect.Effect<number, DbError>
+  /** Prune old ended observed sessions and completed steward runs outside the retention window. */
+  readonly pruneHistory: Effect.Effect<number, DbError>
 }
 
-const ENDED = ["completed", "failed", "closed", "interrupted"]
+const TERMINAL_STEWARD = ["completed", "failed", "cancelled"]
 
 export class Maintenance extends Context.Service<Maintenance, MaintenanceShape>()("agentdesk/Maintenance") {
   static readonly layer = Layer.effect(
@@ -19,25 +19,26 @@ export class Maintenance extends Context.Service<Maintenance, MaintenanceShape>(
       const config = yield* DaemonConfig
       const { use, sqlite } = yield* Database
 
-      const pruneTranscripts = Effect.gen(function* () {
+      const pruneHistory = Effect.gen(function* () {
         const cutoff = new Date((yield* Clock.currentTimeMillis) - config.retentionDays * 86_400_000).toISOString()
         const pruned = yield* use((db) => {
-          const old = db
-            .select({ id: agentSessions.id })
-            .from(agentSessions)
-            .where(and(inArray(agentSessions.state, ENDED), lt(agentSessions.updatedAt, cutoff)))
-            .all()
-            .map((r) => r.id)
-          return old.length === 0 ? 0 : db.delete(agentEvents).where(inArray(agentEvents.sessionId, old)).run().changes
+          const runs = db
+            .delete(stewardRuns)
+            .where(and(inArray(stewardRuns.status, TERMINAL_STEWARD), lt(stewardRuns.startedAt, cutoff)))
+            .run().changes
+          const sessions = db
+            .delete(observedSessions)
+            .where(and(eq(observedSessions.state, "ended"), lt(observedSessions.lastActivityAt, cutoff)))
+            .run().changes
+          return runs + sessions
         })
         yield* Effect.annotateCurrentSpan({ cutoff, pruned })
         return pruned
-      }).pipe(Effect.withSpan("Maintenance.pruneTranscripts"))
+      }).pipe(Effect.withSpan("Maintenance.pruneHistory"))
 
-      // Daily housekeeping on the Effect Clock: transcript retention (audit activity is kept) and WAL checkpoint.
       yield* Effect.gen(function* () {
-        const pruned = yield* pruneTranscripts
-        if (pruned > 0) yield* Effect.logInfo(`retention: pruned ${pruned} agent events older than ${config.retentionDays} days`)
+        const pruned = yield* pruneHistory
+        if (pruned > 0) yield* Effect.logInfo(`retention: pruned ${pruned} history rows older than ${config.retentionDays} days`)
         yield* Effect.sync(() => sqlite.pragma("wal_checkpoint(TRUNCATE)"))
       }).pipe(
         Effect.withSpan("Maintenance.daily"),
@@ -47,7 +48,7 @@ export class Maintenance extends Context.Service<Maintenance, MaintenanceShape>(
         Effect.forkScoped
       )
 
-      return Maintenance.of({ pruneTranscripts })
+      return Maintenance.of({ pruneHistory })
     })
   )
 }

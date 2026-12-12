@@ -1,19 +1,26 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
-import type { CreateProjectBody, Project, Ticket, UpdateProjectBody } from "@agentdesk/contracts"
-import { projectMemory, projects, tickets } from "@agentdesk/db"
+import type { CreateProjectBody, Project, UpdateProjectBody } from "@agentdesk/contracts"
+import { projects, workspaces } from "@agentdesk/db"
 import * as Git from "@agentdesk/git"
-import { asc, count, eq } from "drizzle-orm"
+import { asc, eq } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { BadRequest, Conflict, type DbError, NotFound } from "../errors"
 import { newId, nowIso } from "../util"
-import { Activity } from "./activity"
 import { Database } from "./database"
 import { HarnessSettings } from "./harness-settings"
 import { Notices } from "./notices"
 
 type ProjectRow = typeof projects.$inferSelect
+
+const canonicalPath = (p: string) => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return resolve(p).replace(/\/+$/, "")
+  }
+}
 
 export const toProject = (r: ProjectRow): Project => ({
   id: r.id,
@@ -23,9 +30,9 @@ export const toProject = (r: ProjectRow): Project => ({
   defaultBranch: r.defaultBranch,
   gitProvider: r.gitProvider as Project["gitProvider"],
   defaultHarness: r.defaultHarness as Project["defaultHarness"],
-  defaultWorkflowId: r.defaultWorkflowId,
-  permissionMode: r.permissionMode as Project["permissionMode"],
-  inheritHarnessPermissions: r.inheritHarnessPermissions,
+  stewardHarness: (r.stewardHarness as Project["stewardHarness"]) ?? null,
+  stewardModel: r.stewardModel,
+  beadsMode: r.beadsMode as Project["beadsMode"],
   testCommand: r.testCommand,
   setupCommand: r.setupCommand,
   brief: r.brief,
@@ -37,11 +44,11 @@ export const toProject = (r: ProjectRow): Project => ({
 export interface ProjectsShape {
   readonly list: Effect.Effect<ReadonlyArray<Project>, DbError>
   readonly get: (id: string) => Effect.Effect<Project, NotFound | DbError>
-  /** The ticket's project. */
-  readonly forTicket: (ticket: Pick<Ticket, "projectId" | "identifier">) => Effect.Effect<Project, NotFound | BadRequest | DbError>
+  /** Locate the registered project matching a repo directory or one of its worktrees. */
+  readonly forCwd: (cwd: string) => Effect.Effect<Project | undefined, DbError>
   readonly create: (body: CreateProjectBody) => Effect.Effect<Project, BadRequest | Conflict | DbError>
   readonly update: (id: string, body: UpdateProjectBody) => Effect.Effect<Project, NotFound | BadRequest | DbError>
-  readonly remove: (id: string) => Effect.Effect<void, NotFound | Conflict | DbError>
+  readonly remove: (id: string) => Effect.Effect<void, NotFound | DbError>
 }
 
 export class Projects extends Context.Service<Projects, ProjectsShape>()("agentdesk/Projects") {}
@@ -60,10 +67,8 @@ export const ProjectsLive = Layer.effect(
   Projects,
   Effect.gen(function* () {
     const { use } = yield* Database
-    const activity = yield* Activity
     const notices = yield* Notices
     const defaults = yield* HarnessSettings
-    // Git runs through effect/process; capture the spawner so the service interface stays free of it.
     const withProcesses = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner)
 
     const get = (id: string) =>
@@ -80,6 +85,24 @@ export const ProjectsLive = Layer.effect(
           return yield* Git.repoRoot(path).pipe(Effect.orElseSucceed(() => path))
         })
       ).pipe(Effect.withSpan("Projects.validateRepo", { attributes: { repoPath } }))
+
+    const forCwd = Effect.fn("Projects.forCwd")(function* (cwd: string) {
+      const target = canonicalPath(cwd)
+      const allProjects = yield* use((db) => db.select().from(projects).all())
+      const match = (root: string) => {
+        const canon = canonicalPath(root)
+        return target === canon || target.startsWith(`${canon}/`)
+      }
+      const direct = allProjects.find((p) => match(p.repoPath))
+      if (direct) return toProject(direct)
+      const allWorkspaces = yield* use((db) => db.select().from(workspaces).all())
+      const ws = allWorkspaces.find((w) => match(w.path))
+      if (ws) {
+        const owner = allProjects.find((p) => p.id === ws.projectId)
+        if (owner) return toProject(owner)
+      }
+      return undefined
+    })
 
     const create = Effect.fn("Projects.create")(function* (body: CreateProjectBody) {
       const configured = yield* defaults.get
@@ -99,20 +122,18 @@ export const ProjectsLive = Layer.effect(
         defaultBranch,
         gitProvider,
         defaultHarness: body.defaultHarness ?? configured.defaultHarness,
-        defaultWorkflowId: body.defaultWorkflowId ?? null,
-        permissionMode: body.permissionMode ?? "ask",
-        inheritHarnessPermissions: body.inheritHarnessPermissions ?? body.permissionMode === undefined,
+        stewardHarness: body.stewardHarness ?? null,
+        stewardModel: body.stewardModel?.trim() || null,
+        beadsMode: body.beadsMode ?? "auto",
         testCommand: body.testCommand ?? null,
         setupCommand: body.setupCommand?.trim() || null,
         brief: body.brief?.trim() ?? "",
         status: "active",
-        ticketCounter: 0,
         createdAt: now,
         updatedAt: now
       }
       yield* use((db) => db.insert(projects).values(row).run())
-      yield* activity.record({ kind: "project.created", message: `Project ${body.name} registered`, actor: "user" })
-      yield* notices.publish({ topic: "projects" })
+      yield* notices.publish({ topic: "projects", projectId: row.id })
       yield* Effect.annotateCurrentSpan({ projectId: row.id, key })
       return toProject(row)
     })
@@ -130,9 +151,9 @@ export const ProjectsLive = Layer.effect(
             ...(body.defaultBranch !== undefined && { defaultBranch: body.defaultBranch }),
             ...(body.gitProvider !== undefined && { gitProvider: body.gitProvider }),
             ...(body.defaultHarness !== undefined && { defaultHarness: body.defaultHarness }),
-            ...(body.defaultWorkflowId !== undefined && { defaultWorkflowId: body.defaultWorkflowId }),
-            ...(body.permissionMode !== undefined && { permissionMode: body.permissionMode, inheritHarnessPermissions: false }),
-            ...(body.inheritHarnessPermissions !== undefined && { inheritHarnessPermissions: body.inheritHarnessPermissions }),
+            ...(body.stewardHarness !== undefined && { stewardHarness: body.stewardHarness }),
+            ...(body.stewardModel !== undefined && { stewardModel: body.stewardModel?.trim() || null }),
+            ...(body.beadsMode !== undefined && { beadsMode: body.beadsMode }),
             ...(body.testCommand !== undefined && { testCommand: body.testCommand }),
             ...(body.setupCommand !== undefined && { setupCommand: body.setupCommand?.trim() || null }),
             ...(body.brief !== undefined && { brief: body.brief.trim() }),
@@ -142,30 +163,20 @@ export const ProjectsLive = Layer.effect(
           .where(eq(projects.id, id))
           .run()
       )
-      yield* notices.publish({ topic: "projects" })
+      yield* notices.publish({ topic: "projects", projectId: id })
       return yield* get(id)
     })
 
     const remove = Effect.fn("Projects.remove")(function* (id: string) {
       yield* get(id)
-      const n = yield* use((db) => db.select({ n: count() }).from(tickets).where(eq(tickets.projectId, id)).get()?.n ?? 0)
-      if (n > 0) return yield* new Conflict({ message: "Project still has tickets; move or delete them first" })
-      yield* use((db) => {
-        db.delete(projectMemory).where(eq(projectMemory.projectId, id)).run()
-        db.delete(projects).where(eq(projects.id, id)).run()
-      })
-      yield* notices.publish({ topic: "projects" })
+      yield* use((db) => db.delete(projects).where(eq(projects.id, id)).run())
+      yield* notices.publish({ topic: "projects", projectId: id })
     })
-
-    const forTicket = (ticket: Pick<Ticket, "projectId" | "identifier">) =>
-      ticket.projectId
-        ? get(ticket.projectId)
-        : Effect.fail(new BadRequest({ message: `${ticket.identifier} is not assigned to a project yet. Assign it to a project first.` }))
 
     return Projects.of({
       list: use((db) => db.select().from(projects).orderBy(asc(projects.name)).all().map(toProject)),
       get,
-      forTicket,
+      forCwd,
       create,
       update,
       remove

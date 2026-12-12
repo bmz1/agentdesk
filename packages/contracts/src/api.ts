@@ -1,7 +1,18 @@
 import { Schema } from "effect"
-import { QuestionAnswers, RateLimitWindow } from "./agent-events"
-import { AgentSession, HarnessDefaults } from "./models"
-import { ApprovalDecision, BoardStatus, GitProvider, HarnessId, PermissionMode, Priority, ProjectStatus } from "./ids"
+import { RateLimitWindow } from "./agent-events"
+import {
+  BeadsMode,
+  EdgeRelation,
+  GitProvider,
+  HarnessId,
+  HookEventKind,
+  NodeKind,
+  NodeStatus,
+  ProjectStatus,
+  SourceKind,
+  StewardJobKind
+} from "./ids"
+import { Citation, HarnessDefaults } from "./models"
 
 /** Request bodies validated at the HTTP boundary. */
 
@@ -12,9 +23,9 @@ export const CreateProjectBody = Schema.Struct({
   defaultBranch: Schema.optional(Schema.String),
   gitProvider: Schema.optional(GitProvider),
   defaultHarness: Schema.optional(HarnessId),
-  defaultWorkflowId: Schema.optional(Schema.NullOr(Schema.String)),
-  permissionMode: Schema.optional(PermissionMode),
-  inheritHarnessPermissions: Schema.optional(Schema.Boolean),
+  stewardHarness: Schema.optional(Schema.NullOr(HarnessId)),
+  stewardModel: Schema.optional(Schema.NullOr(Schema.String)),
+  beadsMode: Schema.optional(BeadsMode),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
   brief: Schema.optional(Schema.String)
@@ -27,9 +38,9 @@ export const UpdateProjectBody = Schema.Struct({
   defaultBranch: Schema.optional(Schema.String),
   gitProvider: Schema.optional(GitProvider),
   defaultHarness: Schema.optional(HarnessId),
-  defaultWorkflowId: Schema.optional(Schema.NullOr(Schema.String)),
-  permissionMode: Schema.optional(PermissionMode),
-  inheritHarnessPermissions: Schema.optional(Schema.Boolean),
+  stewardHarness: Schema.optional(Schema.NullOr(HarnessId)),
+  stewardModel: Schema.optional(Schema.NullOr(Schema.String)),
+  beadsMode: Schema.optional(BeadsMode),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
   brief: Schema.optional(Schema.String),
@@ -37,105 +48,94 @@ export const UpdateProjectBody = Schema.Struct({
 })
 export type UpdateProjectBody = typeof UpdateProjectBody.Type
 
-export const UpdateMemoryBody = Schema.Struct({ content: Schema.String })
-export type UpdateMemoryBody = typeof UpdateMemoryBody.Type
+export const CreateIntakeBody = Schema.Struct({
+  rawInput: Schema.NonEmptyString,
+  /** When false, stores the intake without immediately dispatching Steward `assemble`. */
+  assemble: Schema.optional(Schema.Boolean)
+})
+export type CreateIntakeBody = typeof CreateIntakeBody.Type
 
-export const CreateTicketBody = Schema.Struct({
-  projectId: Schema.String,
+export const CreateNodeBody = Schema.Struct({
+  kind: NodeKind,
   title: Schema.NonEmptyString,
-  description: Schema.optional(Schema.String),
-  acceptanceCriteria: Schema.optional(Schema.String),
-  status: Schema.optional(BoardStatus),
-  priority: Schema.optional(Priority),
+  summary: Schema.optional(Schema.String),
+  status: Schema.optional(NodeStatus),
+  parentId: Schema.optional(Schema.NullOr(Schema.String)),
   harness: Schema.optional(Schema.NullOr(HarnessId)),
-  model: Schema.optional(Schema.NullOr(Schema.String)),
-  effort: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Permission mode for this ticket's agents; null follows the project. */
-  permissionMode: Schema.optional(Schema.NullOr(PermissionMode)),
-  workflowId: Schema.optional(Schema.NullOr(Schema.String)),
-  labels: Schema.optional(Schema.Array(Schema.String)),
-  /** False creates a thread, kept off the board. Defaults to true. */
-  tracked: Schema.optional(Schema.Boolean)
+  externalRef: Schema.optional(Schema.NullOr(Schema.String))
 })
-export type CreateTicketBody = typeof CreateTicketBody.Type
+export type CreateNodeBody = typeof CreateNodeBody.Type
 
-export const UpdateTicketBody = Schema.Struct({
+export const UpdateNodeBody = Schema.Struct({
   title: Schema.optional(Schema.NonEmptyString),
-  description: Schema.optional(Schema.String),
-  acceptanceCriteria: Schema.optional(Schema.String),
-  status: Schema.optional(BoardStatus),
-  priority: Schema.optional(Priority),
+  summary: Schema.optional(Schema.String),
+  status: Schema.optional(NodeStatus),
+  outcomeReason: Schema.optional(Schema.NullOr(Schema.String)),
   harness: Schema.optional(Schema.NullOr(HarnessId)),
-  model: Schema.optional(Schema.NullOr(Schema.String)),
-  effort: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Permission mode for this ticket's agents; null follows the project. */
-  permissionMode: Schema.optional(Schema.NullOr(PermissionMode)),
-  workflowId: Schema.optional(Schema.NullOr(Schema.String)),
-  labels: Schema.optional(Schema.Array(Schema.String)),
-  pinned: Schema.optional(Schema.Boolean),
-  tracked: Schema.optional(Schema.Boolean),
-  sortOrder: Schema.optional(Schema.Number),
-  /** Move the ticket to another project (it gets the next number there). Refused while an agent or workflow is active. */
-  projectId: Schema.optional(Schema.String)
+  sortOrder: Schema.optional(Schema.Number)
 })
-export type UpdateTicketBody = typeof UpdateTicketBody.Type
+export type UpdateNodeBody = typeof UpdateNodeBody.Type
 
-export const StartSessionBody = Schema.Struct({
+export const CreateEdgeBody = Schema.Struct({
+  fromNodeId: Schema.NonEmptyString,
+  toNodeId: Schema.NonEmptyString,
+  relation: EdgeRelation
+})
+export type CreateEdgeBody = typeof CreateEdgeBody.Type
+
+export const ForkNodeBody = Schema.Struct({
+  title: Schema.NonEmptyString,
+  summary: Schema.optional(Schema.String),
+  harness: Schema.optional(Schema.NullOr(HarnessId))
+})
+export type ForkNodeBody = typeof ForkNodeBody.Type
+
+export const DecideNodeBody = Schema.Struct({
+  outcome: Schema.Literals(["winner", "park", "dead_end"]),
+  reason: Schema.optional(Schema.String)
+})
+export type DecideNodeBody = typeof DecideNodeBody.Type
+
+export const CreateResearchBody = Schema.Struct({
+  nodeId: Schema.optional(Schema.NullOr(Schema.String)),
+  title: Schema.NonEmptyString,
+  finding: Schema.NonEmptyString,
+  citations: Schema.NonEmptyArray(Citation),
+  sourceHarness: Schema.optional(Schema.NullOr(HarnessId)),
+  sourceSessionId: Schema.optional(Schema.NullOr(Schema.String))
+})
+export type CreateResearchBody = typeof CreateResearchBody.Type
+
+export const CreateSourceBody = Schema.Struct({
+  kind: SourceKind,
+  title: Schema.optional(Schema.String),
+  ref: Schema.NonEmptyString,
+  summary: Schema.optional(Schema.String),
+  rawSnapshot: Schema.optional(Schema.String)
+})
+export type CreateSourceBody = typeof CreateSourceBody.Type
+
+export const HookIngestBody = Schema.Struct({
+  harness: HarnessId,
+  event: HookEventKind,
+  cwd: Schema.NonEmptyString,
+  externalSessionId: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  transcriptPath: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  nodeId: Schema.optional(Schema.String),
+  payload: Schema.optional(Schema.Unknown)
+})
+export type HookIngestBody = typeof HookIngestBody.Type
+
+export const TriggerStewardBody = Schema.Struct({
+  job: StewardJobKind,
+  nodeId: Schema.optional(Schema.NullOr(Schema.String)),
+  compareNodeIds: Schema.optional(Schema.Array(Schema.String)),
   harness: Schema.optional(HarnessId),
-  prompt: Schema.optional(Schema.String),
-  /** Attachment ids from `POST /attachments`, sent with the first prompt. */
-  images: Schema.optional(Schema.Array(Schema.String))
+  model: Schema.optional(Schema.String)
 })
-
-export const UploadAttachmentBody = Schema.Struct({
-  mimeType: Schema.String,
-  /** Base64 file contents. */
-  data: Schema.NonEmptyString,
-  name: Schema.optional(Schema.String)
-})
-export type UploadAttachmentBody = typeof UploadAttachmentBody.Type
-
-export const WriteFileBody = Schema.Struct({
-  path: Schema.NonEmptyString,
-  content: Schema.String,
-  /** The `version` the edit started from; a mismatch fails with 409 StaleFile unless `force`. */
-  baseVersion: Schema.String,
-  force: Schema.optional(Schema.Boolean)
-})
-export type WriteFileBody = typeof WriteFileBody.Type
-export type StartSessionBody = typeof StartSessionBody.Type
-
-export const StartRunBody = Schema.Struct({
-  workflowId: Schema.optional(Schema.String),
-  harness: Schema.optional(HarnessId)
-})
-export type StartRunBody = typeof StartRunBody.Type
-
-export const PromptBody = Schema.Struct({
-  text: Schema.NonEmptyString,
-  /** Attachment ids from `POST /attachments`. */
-  images: Schema.optional(Schema.Array(Schema.String)),
-  /** Switch the session's model from this turn on; null returns to the harness default. */
-  model: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Switch the reasoning effort from this turn on; null returns to the model default. */
-  effort: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Switch the permission mode from this turn on (the agent restarts); null follows the project. */
-  permissionMode: Schema.optional(Schema.NullOr(PermissionMode))
-})
-export type PromptBody = typeof PromptBody.Type
-
-export const ApprovalDecisionBody = Schema.Struct({
-  decision: ApprovalDecision,
-  note: Schema.optional(Schema.String),
-  /** "session": also allow matching requests for the rest of the agent's session (tool approvals only). */
-  scope: Schema.optional(Schema.Literals(["once", "session"])),
-  /** Answers to a question approval, keyed by question id. */
-  answers: Schema.optional(QuestionAnswers)
-})
-export type ApprovalDecisionBody = typeof ApprovalDecisionBody.Type
-
-export const SaveWorkflowBody = Schema.Struct({ yaml: Schema.NonEmptyString })
-export type SaveWorkflowBody = typeof SaveWorkflowBody.Type
+export type TriggerStewardBody = typeof TriggerStewardBody.Type
 
 export const ApiErrorBody = Schema.Struct({
   error: Schema.String,
@@ -144,17 +144,23 @@ export const ApiErrorBody = Schema.Struct({
 })
 export type ApiErrorBody = typeof ApiErrorBody.Type
 
-/**
- * Live change notifications sent over `GET /events`. Most are coarse invalidations; a
- * `sessions` notice carries the updated session itself so clients can apply it without a refetch.
- */
+/** Live change notifications sent over `GET /events`. */
 export const ChangeNotice = Schema.Struct({
-  topic: Schema.Literals(["tickets", "projects", "runs", "sessions", "approvals", "activity", "workflows", "settings", "limits"]),
-  ticketId: Schema.optional(Schema.String),
-  runId: Schema.optional(Schema.String),
-  sessionId: Schema.optional(Schema.String),
-  session: Schema.optional(AgentSession),
-  /** With a `limits` notice: the harness' latest rate limits. */
+  topic: Schema.Literals([
+    "projects",
+    "graph",
+    "research",
+    "intakes",
+    "sources",
+    "sessions",
+    "timeline",
+    "steward",
+    "context",
+    "settings",
+    "limits"
+  ]),
+  projectId: Schema.optional(Schema.String),
+  nodeId: Schema.optional(Schema.String),
   limits: Schema.optional(Schema.suspend(() => HarnessRateLimits))
 })
 export type ChangeNotice = typeof ChangeNotice.Type
