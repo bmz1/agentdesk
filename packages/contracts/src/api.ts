@@ -56,6 +56,7 @@ export const CreateIntakeBody = Schema.Struct({
 export type CreateIntakeBody = typeof CreateIntakeBody.Type
 
 export const CreateNodeBody = Schema.Struct({
+  outcomeReason: Schema.optional(Schema.NullOr(Schema.String)),
   kind: NodeKind,
   title: Schema.NonEmptyString,
   summary: Schema.optional(Schema.String),
@@ -114,6 +115,8 @@ export const CreateSourceBody = Schema.Struct({
   rawSnapshot: Schema.optional(Schema.String)
 })
 export type CreateSourceBody = typeof CreateSourceBody.Type
+
+export const AttachSessionBody = Schema.Struct({ nodeId: Schema.NullOr(Schema.NonEmptyString) })
 
 export const HookIngestBody = Schema.Struct({
   harness: HarnessId,
@@ -181,6 +184,7 @@ export const UpdateHarnessSettingsBody = Schema.Struct({
       claude: Schema.optional(HarnessDefaults),
       codex: Schema.optional(HarnessDefaults),
       opencode: Schema.optional(HarnessDefaults),
+      antigravity: Schema.optional(HarnessDefaults),
       mock: Schema.optional(HarnessDefaults)
     })
   )

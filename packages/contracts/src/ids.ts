@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-export const HarnessId = Schema.Literals(["claude", "codex", "opencode", "mock"])
+export const HarnessId = Schema.Literals(["claude", "codex", "opencode", "antigravity", "mock"])
 export type HarnessId = typeof HarnessId.Type
 
 export const GitProvider = Schema.Literals(["github", "gitlab", "none"])

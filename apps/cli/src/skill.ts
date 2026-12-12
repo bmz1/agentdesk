@@ -7,7 +7,7 @@ import { join } from "node:path"
  */
 export const SKILL_FILE = `---
 name: agentdesk
-description: Recall compiled project context, cited research findings, timeline events, and remaining tasks across Claude Code, Codex, and OpenCode sessions.
+description: Recall compiled project context, cited research findings, timeline events, and remaining tasks across Claude Code, Codex, OpenCode, and Antigravity sessions.
 ---
 
 Run \`agentdesk skill\` and follow the instructions it prints. They match the installed AgentDesk version.
@@ -23,6 +23,11 @@ Always pass --json when parsing output.
 
 ## Commands
 
+  agentdesk brief         current worktree context (generated, read only)
+  agentdesk research [query]  search cited findings
+  agentdesk timeline --limit 10
+  agentdesk note "<finding>" --cite <file:line>
+  agentdesk sync           digest and reconcile on explicit request
   agentdesk status        daemon info
   agentdesk projects      registered projects (id, key, repo path)
   agentdesk ui            print the local Companion Lens URL

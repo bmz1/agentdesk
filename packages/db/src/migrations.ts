@@ -201,5 +201,6 @@ CREATE TABLE settings (
   value TEXT NOT NULL
 );
 `
-  }
+  },
+  { id: 2, name: "research_file_stamps", sql: "ALTER TABLE research_items ADD COLUMN file_stamps TEXT;" }
 ]

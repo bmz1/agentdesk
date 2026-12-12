@@ -354,6 +354,7 @@ export const HarnessSettings = Schema.Struct({
     claude: HarnessDefaults,
     codex: HarnessDefaults,
     opencode: HarnessDefaults,
+    antigravity: HarnessDefaults,
     mock: HarnessDefaults
   })
 })

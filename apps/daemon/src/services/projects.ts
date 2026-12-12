@@ -93,12 +93,20 @@ export const ProjectsLive = Layer.effect(
         const canon = canonicalPath(root)
         return target === canon || target.startsWith(`${canon}/`)
       }
-      const direct = allProjects.find((p) => match(p.repoPath))
+      const direct = allProjects.filter((p) => match(p.repoPath)).sort((a, b) => b.repoPath.length - a.repoPath.length)[0]
       if (direct) return toProject(direct)
       const allWorkspaces = yield* use((db) => db.select().from(workspaces).all())
-      const ws = allWorkspaces.find((w) => match(w.path))
+      const ws = allWorkspaces.find((w) => w.cleanupState !== "removed" && match(w.path))
       if (ws) {
         const owner = allProjects.find((p) => p.id === ws.projectId)
+        if (owner) return toProject(owner)
+      }
+      // Linked worktrees created outside AgentDesk share the main repository's git directory.
+      if (existsSync(target)) {
+        const common = yield* withProcesses(Git.git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).pipe(
+          Effect.orElseSucceed(() => "")
+        )
+        const owner = common && allProjects.find((p) => canonicalPath(p.repoPath + "/.git") === canonicalPath(common.trim()))
         if (owner) return toProject(owner)
       }
       return undefined

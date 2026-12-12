@@ -1,3 +1,4 @@
+import { Observer } from "./services/observer"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
@@ -55,6 +56,7 @@ export const startDaemon = async (options: StartDaemonOptions = {}): Promise<Run
     const interrupted = await runtime.runPromise(
       Effect.gen(function* () {
         const { use } = yield* Database
+        yield* Observer.use((o) => o.startPolling)
         const finishedAt = yield* nowIso
         return yield* use(
           (db) =>

@@ -1,13 +1,33 @@
-import type { ChangeNotice, Project } from "@agentdesk/contracts"
-import { CliError, type Client, Exit } from "./client"
+import { basename } from "node:path"
+import { harnesses, hook, installHooks, repoRoot } from "./hooks"
+import type { ChangeNotice, Project, CompiledContext, ResearchItem, TimelineEvent, StewardRun } from "@agentdesk/contracts"
+import { Cause, Console, Effect, Option, Stream } from "effect"
+import { Argument, CliError, Command, Flag } from "effect/cli"
+import pkg from "../package.json" with { type: "json" }
+import { CliEnv, Connection, Daemon } from "./client"
+import { CliFailure, Exit, fail } from "./errors"
+import { INSTRUCTIONS, installSkill, SKILL_FILE, skillStatus } from "./skill"
 
-export interface Output {
-  readonly json: boolean
-  readonly write: (line: string) => void
-}
+const json = Flag.Boolean("json").pipe(Flag.withDescription("Machine-readable output"), Flag.withDefault(false))
+
+const root = Command.make("agentdesk").pipe(
+  Command.withSharedFlags({ json }),
+  Command.withDescription(
+    "Local AgentDesk companion.\n\nExit codes: 0 ok, 1 failed, 2 usage, 3 target missing/ambiguous, 4 daemon unreachable, 130 interrupted"
+  )
+)
+
+/** Prints `data` as one JSON line under --json, otherwise the human lines. */
+const emit = (data: unknown, human: () => ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { json } = yield* root
+    yield* Console.log(json ? JSON.stringify(data) : human().join("\n"))
+  })
+
+const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n) : s + " ".repeat(n - s.length))
 
 const ambiguous = (kind: string, query: string, matches: ReadonlyArray<string>) =>
-  new CliError(`"${query}" matches ${matches.length} ${kind}s:\n  ${matches.join("\n  ")}`, Exit.target, { matches })
+  fail(`"${query}" matches ${matches.length} ${kind}s:\n  ${matches.join("\n  ")}`, Exit.target, { matches })
 
 /**
  * Find one item by full id, then by an extra key (project key), then by a unique id prefix
@@ -18,56 +38,30 @@ export const resolveOne = <T extends { id: string }>(
   query: string,
   items: ReadonlyArray<T>,
   key?: (item: T) => string | undefined
-): T => {
+): Effect.Effect<T, CliFailure> => {
   const exact = items.find((i) => i.id === query)
-  if (exact) return exact
+  if (exact) return Effect.succeed(exact)
   const keyed = key ? items.filter((i) => key(i)?.toLowerCase() === query.toLowerCase()) : []
-  if (keyed.length === 1) return keyed[0]!
+  if (keyed.length === 1) return Effect.succeed(keyed[0]!)
   if (keyed.length > 1)
-    throw ambiguous(
-      kind,
-      query,
-      keyed.map((i) => i.id)
+    return Effect.fail(
+      ambiguous(
+        kind,
+        query,
+        keyed.map((i) => i.id)
+      )
     )
   const prefixed = query.length >= 4 ? items.filter((i) => i.id.startsWith(query)) : []
-  if (prefixed.length === 1) return prefixed[0]!
+  if (prefixed.length === 1) return Effect.succeed(prefixed[0]!)
   if (prefixed.length > 1)
-    throw ambiguous(
-      kind,
-      query,
-      prefixed.map((i) => i.id)
+    return Effect.fail(
+      ambiguous(
+        kind,
+        query,
+        prefixed.map((i) => i.id)
+      )
     )
-  throw new CliError(`No ${kind} matches "${query}"`, Exit.target)
-}
-
-const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n) : s + " ".repeat(n - s.length))
-
-export const status = async (client: Client, out: Output) => {
-  const info = await client.get<Record<string, unknown>>("/info")
-  if (out.json) out.write(JSON.stringify(info))
-  else for (const [k, v] of Object.entries(info)) out.write(`${pad(k, 18)} ${String(v)}`)
-  return Exit.ok
-}
-
-export const projects = async (client: Client, out: Output) => {
-  const list = await client.get<ReadonlyArray<Project>>("/projects")
-  if (out.json) out.write(JSON.stringify(list))
-  else for (const p of list) out.write(`${pad(p.id, 36)}  ${pad(p.key, 6)}  ${pad(p.name, 24)}  ${p.repoPath}`)
-  return Exit.ok
-}
-
-export const events = async (client: Client, out: Output, signal: AbortSignal) => {
-  try {
-    for await (const msg of client.stream("/events", signal)) {
-      if (msg.event === "ready" || !msg.data) continue
-      const notice = JSON.parse(msg.data) as ChangeNotice
-      out.write(JSON.stringify(notice))
-    }
-  } catch (e) {
-    if (signal.aborted) return Exit.interrupted
-    throw e
-  }
-  return Exit.ok
+  return Effect.fail(fail(`No ${kind} matches "${query}"`, Exit.target))
 }
 
 export const uiUrl = (conn: { readonly url: string; readonly token: string }) => {
@@ -75,3 +69,169 @@ export const uiUrl = (conn: { readonly url: string; readonly token: string }) =>
   url.searchParams.set("token", conn.token)
   return url.toString()
 }
+
+const status = Command.make("status", {}, () =>
+  Effect.gen(function* () {
+    const info = yield* (yield* Daemon).get<Record<string, unknown>>("/info")
+    yield* emit(info, () => Object.entries(info).map(([k, v]) => `${pad(k, 18)} ${String(v)}`))
+  })
+).pipe(Command.withDescription("Daemon info"), Command.provide(Daemon.layer))
+
+const projects = Command.make("projects", {}, () =>
+  Effect.gen(function* () {
+    const list = yield* (yield* Daemon).get<ReadonlyArray<Project>>("/projects")
+    yield* emit(list, () => list.map((p) => `${pad(p.id, 36)}  ${pad(p.key, 6)}  ${pad(p.name, 24)}  ${p.repoPath}`))
+  })
+).pipe(Command.withDescription("List registered projects"), Command.provide(Daemon.layer))
+
+const ui = Command.make("ui", {}, () =>
+  Effect.gen(function* () {
+    const url = uiUrl(yield* Connection)
+    yield* emit({ url }, () => [url])
+  })
+).pipe(Command.withDescription("Print the local Companion Lens URL"), Command.provide(Connection.layer))
+
+const events = Command.make("events", {}, () =>
+  Effect.gen(function* () {
+    const daemon = yield* Daemon
+    yield* daemon.stream("/events").pipe(
+      Stream.runForEach((msg) => {
+        if (msg.event === "ready" || !msg.data) return Effect.void
+        return Console.log(JSON.stringify(JSON.parse(msg.data) as ChangeNotice))
+      })
+    )
+  })
+).pipe(Command.withDescription("Stream daemon change notices as NDJSON"), Command.provide(Daemon.layer))
+
+const dir = Flag.String("dir").pipe(Flag.withDescription("Skills directory (default: ./.claude/skills)"), Flag.optional)
+const skillOptions = (d: Option.Option<string>) =>
+  Effect.gen(function* () {
+    const { cwd } = yield* CliEnv
+    return { dir: Option.getOrUndefined(d), cwd }
+  })
+
+const skillShow = Command.make("show", {}, () => Console.log(SKILL_FILE.trimEnd())).pipe(Command.withDescription("Print the skill file"))
+
+const skillStatusCmd = Command.make("status", { dir }, ({ dir }) =>
+  Effect.gen(function* () {
+    const s = skillStatus(yield* skillOptions(dir))
+    yield* emit(s, () => [`${s.installed ? (s.current ? "installed" : "outdated") : "not installed"}  ${s.path}`])
+  })
+).pipe(Command.withDescription("Whether the project-local skill is installed and current"))
+
+const skillSetup = Command.make("setup", { dir }, ({ dir }) =>
+  Effect.gen(function* () {
+    const r = installSkill(yield* skillOptions(dir))
+    yield* emit(r, () => [`${r.changed ? "installed" : "already current"}  ${r.path}`])
+  })
+).pipe(Command.withDescription("Install the project-local Claude Code skill"))
+
+const skill = Command.make("skill", {}, () => Console.log(INSTRUCTIONS.trimEnd())).pipe(
+  Command.withDescription("Print instructions for coding harnesses"),
+  Command.withSubcommands([skillShow, skillStatusCmd, skillSetup])
+)
+
+const lookup = (cwd: string) =>
+  Daemon.use((d) =>
+    d.get<{ project: Project | null }>("/projects/for-cwd?cwd=" + encodeURIComponent(cwd)).pipe(Effect.map((x) => x.project))
+  )
+const current = Effect.gen(function* () {
+  const { cwd } = yield* CliEnv
+  const project = yield* lookup(cwd)
+  if (!project) return yield* fail("No project here. Run agentdesk init.", Exit.target)
+  return { base: "/projects/" + project.id, d: yield* Daemon, cwd }
+})
+
+const init = Command.make("init", { harness: Flag.Literals("harness", harnesses).pipe(Flag.withDefault("all")) }, ({ harness }) =>
+  Effect.gen(function* () {
+    const { cwd } = yield* CliEnv
+    const d = yield* Daemon
+    const root = yield* Effect.try({ try: () => repoRoot(cwd), catch: () => fail("Run init inside a Git repository", Exit.target) })
+    const project =
+      (yield* lookup(root)) ??
+      (yield* d.post<Project>("/projects", {
+        name: basename(root),
+        repoPath: root,
+        defaultHarness: harness === "all" ? undefined : harness
+      }))
+    const files = yield* Effect.try({ try: () => installHooks(root, harness), catch: (e) => fail(String(e), Exit.failed) })
+    yield* d.post("/projects/" + project.id + "/context/compile")
+    yield* emit({ project, files }, () => ["Initialized " + project.name + " in " + root, ...files, ".agentdesk/context.md"])
+  })
+).pipe(Command.withDescription("Register this repository and install project-local hooks"), Command.provide(Daemon.layer))
+
+const hookCmd = Command.make("hook", { harness: Argument.String("harness"), event: Argument.String("event") }, ({ harness, event }) =>
+  hook(harness, event)
+).pipe(Command.withDescription("Forward a local harness event"))
+const brief = Command.make("brief", {}, () =>
+  Effect.gen(function* () {
+    const { d, base, cwd } = yield* current
+    const ctx = yield* d.get<CompiledContext>(base + "/context?cwd=" + encodeURIComponent(cwd))
+    yield* emit(ctx, () => [ctx.content.trimEnd()])
+  })
+).pipe(Command.withDescription("Show the current worktree brief"), Command.provide(Daemon.layer))
+const research = Command.make("research", { query: Argument.String("query").pipe(Argument.optional) }, ({ query }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const rows = yield* d.get<ResearchItem[]>(base + "/research?q=" + encodeURIComponent(Option.getOrElse(query, () => "")))
+    yield* emit(rows, () =>
+      rows.map((r) => (r.stale ? "[stale] " : "") + r.finding + " (" + r.citations.map((c) => c.ref).join(", ") + ")")
+    )
+  })
+).pipe(Command.withDescription("Search cited findings"), Command.provide(Daemon.layer))
+const timeline = Command.make("timeline", { limit: Flag.Int("limit").pipe(Flag.withDefault(20)) }, ({ limit }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const rows = yield* d.get<TimelineEvent[]>(base + "/timeline?limit=" + limit)
+    yield* emit(rows, () => rows.map((e) => e.at + " " + e.actor + " · " + e.title + " " + e.detail))
+  })
+).pipe(Command.withDescription("List recent project events"), Command.provide(Daemon.layer))
+const note = Command.make("note", { finding: Argument.String("finding"), cite: Flag.String("cite") }, ({ finding, cite }) =>
+  Effect.gen(function* () {
+    if (!finding.trim() || !cite.trim()) return yield* fail("Supply a finding and --cite reference", Exit.usage)
+    const { d, base } = yield* current
+    const kind = /^https?:\/\//.test(cite)
+      ? "url"
+      : /^[a-f0-9]{7,40}$/i.test(cite)
+        ? "commit"
+        : cite.startsWith("session:")
+          ? "session"
+          : cite.startsWith("source:")
+            ? "source"
+            : "file"
+    const row = yield* d.post<ResearchItem>(base + "/research", { finding, title: finding.slice(0, 90), citations: [{ kind, ref: cite }] })
+    yield* emit(row, () => ["Recorded " + row.id])
+  })
+).pipe(Command.withDescription("Save a cited finding"), Command.provide(Daemon.layer))
+const sync = Command.make("sync", {}, () =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const trigger = (job: string) => d.post<StewardRun[]>(base + "/steward?trigger=cli", { job })
+    const runs = [...(yield* trigger("digest")), ...(yield* trigger("reconcile"))]
+    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+  })
+).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
+
+export const app = root.pipe(
+  Command.withSubcommands([init, hookCmd, brief, research, timeline, note, sync, status, projects, ui, events, skill])
+)
+
+/** Renders a failure (JSON on stdout under --json, else stderr) and returns its exit code. */
+const report = (cause: Cause.Cause<unknown>, asJson: boolean) =>
+  Effect.gen(function* () {
+    if (Cause.hasInterruptsOnly(cause)) return Exit.interrupted
+    const error = Cause.squash(cause)
+    // Parse errors were already printed with help by the CLI presenter.
+    if (CliError.isCliError(error)) return Exit.usage
+    const failure = error instanceof CliFailure ? error : fail(error instanceof Error ? error.message : String(error), Exit.failed)
+    if (asJson) yield* Console.log(JSON.stringify({ error: failure.message, exitCode: failure.code, details: failure.details }))
+    else yield* Console.error(failure.message)
+    return failure.code
+  })
+
+/** Runs one command line to completion and returns its exit code. Never fails. */
+export const program = (argv: ReadonlyArray<string>) =>
+  Command.runWith(app, { version: pkg.version })(argv).pipe(
+    Effect.as<number>(Exit.ok),
+    Effect.catchCause((cause) => report(cause, argv.includes("--json")))
+  )

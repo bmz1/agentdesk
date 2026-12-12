@@ -2,22 +2,34 @@
   "name": "agentdesk",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "bun@1.4.4",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "bun": ">=1.4"
   },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev:daemon": "pnpm --filter @agentdesk/daemon dev",
-    "dev:web": "pnpm --filter @agentdesk/web dev",
-    "agentdesk": "pnpm --silent --filter @agentdesk/cli dev",
-    "build": "pnpm --filter @agentdesk/web build && pnpm --filter @agentdesk/daemon build && pnpm --filter @agentdesk/cli build",
-    "typecheck": "pnpm -r --no-bail typecheck",
+    "dev:daemon": "bun run --filter @agentdesk/daemon dev",
+    "dev:web": "bun run --filter @agentdesk/web dev",
+    "agentdesk": "bun apps/cli/src/main.ts",
+    "build": "bun run --filter @agentdesk/web build && bun run --filter @agentdesk/daemon build && bun run --filter @agentdesk/cli build",
+    "typecheck": "bun run --filter \"*\" typecheck",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest"
   },
+  "overrides": {
+    "effect": "4.1.4"
+  },
+  "trustedDependencies": [
+    "better-sqlite3",
+    "esbuild"
+  ],
   "devDependencies": {
     "@effect/vitest": "4.1.4",
     "@types/node": "^22.20.5",

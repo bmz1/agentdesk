@@ -112,6 +112,7 @@ export const researchItems = sqliteTable(
     citations: json<Array<StoredCitation>>("citations").notNull(),
     sourceHarness: text("source_harness"),
     sourceSessionId: text("source_session_id"),
+    fileStamps: text("file_stamps"),
     stale: integer("stale", { mode: "boolean" }).notNull().default(false),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull()

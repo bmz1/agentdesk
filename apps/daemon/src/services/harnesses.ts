@@ -3,6 +3,7 @@ import { makeClaudeAdapter } from "@agentdesk/harness-claude"
 import { makeCodexAdapter } from "@agentdesk/harness-codex"
 import { type HarnessAdapter, type HarnessError, makeMockAdapter, makeRegistry } from "@agentdesk/harness-core"
 import { makeOpenCodeAdapter } from "@agentdesk/harness-opencode"
+import { makeAntigravityAdapter } from "./antigravity"
 import { Cache, Context, Duration, Effect, Layer } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 
@@ -19,6 +20,7 @@ export const defaultAdapters = (): ReadonlyArray<HarnessAdapter> => [
   makeClaudeAdapter(),
   makeCodexAdapter(),
   makeOpenCodeAdapter(),
+  makeAntigravityAdapter(),
   makeMockAdapter()
 ]
 

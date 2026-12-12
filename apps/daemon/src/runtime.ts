@@ -2,6 +2,12 @@ import { type HarnessAdapter, NodeProcessLayer } from "@agentdesk/harness-core"
 import { Layer, ManagedRuntime } from "effect"
 import { DaemonConfigLive, type DaemonConfigShape } from "./config"
 import { ObservabilityLive } from "./observability"
+import { Observer } from "./services/observer"
+import { Steward } from "./services/steward"
+import { Graph } from "./services/graph"
+import { Timeline } from "./services/timeline"
+import { Research } from "./services/research"
+import { ContextCompiler } from "./services/context-compiler"
 import { Database } from "./services/database"
 import { HarnessSettings } from "./services/harness-settings"
 import { HarnessesLive } from "./services/harnesses"
@@ -22,7 +28,18 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
   const platform = Layer.mergeAll(DaemonConfigLive(config), NodeProcessLayer, ObservabilityLive(config))
   const base = Layer.mergeAll(Database.layer, Notices.layer).pipe(Layer.provideMerge(platform))
   const infra = Layer.mergeAll(HarnessSettings.layer, Limits.layer).pipe(Layer.provideMerge(base))
-  return Layer.mergeAll(ProjectsLive, WorkspacesLive, HarnessesLive(options.adapters), Maintenance.layer).pipe(Layer.provideMerge(infra))
+  const core = Layer.mergeAll(
+    Graph.layer,
+    Research.layer,
+    Timeline.layer,
+    ProjectsLive,
+    WorkspacesLive,
+    HarnessesLive(options.adapters),
+    Maintenance.layer
+  ).pipe(Layer.provideMerge(infra))
+  const compiler = ContextCompiler.layer.pipe(Layer.provideMerge(core))
+  const steward = Steward.layer.pipe(Layer.provideMerge(compiler))
+  return Observer.layer.pipe(Layer.provideMerge(steward))
 }
 
 export type AppLayer = ReturnType<typeof makeAppLayer>

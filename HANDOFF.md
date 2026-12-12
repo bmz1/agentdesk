@@ -3,10 +3,25 @@
 ## 1. Current State
 
 - **Branch:** `rewrite/extension` (branched from `main` at `45417dc`).
-- **Status:** **Phase 0 is complete and verified**, currently uncommitted in the working tree (~180 changed/deleted/added files including Electron & legacy removal). Commit Phase 0 before starting Phase 1.
+- Phase 0 was committed as `8ce264c`. Phase 1 is implemented in the working tree, including Antigravity. Phase 2 is next.
+- Restart the daemon for migration 2 (`research_file_stamps`). Existing research gets a baseline on its first staleness check. The workspace now uses Bun. See [AGENTS.md](AGENTS.md) for current commands.
+- Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
-### Verified Baseline (all passing)
+### Using Phase 1
+
+Build with `bun run build`, put `apps/cli/dist` on the harness PATH and start the daemon with `bun run dev:daemon`. In the target repository, run `agentdesk init` for all harnesses or choose one with `--harness`. A single selection sets the default harness on a newly registered project. Re-running init preserves the existing project settings. Run init in each checkout where you want local hooks.
+
+| Harness | Local integration | Digest boundaries |
+| --- | --- | --- |
+| Claude Code | `.claude/settings.local.json` and Claude skill | PreCompact, SessionEnd, sync |
+| Codex | `.codex/hooks.json` | PreCompact, SessionEnd, sync |
+| OpenCode 2 | `.opencode/plugins/agentdesk.ts` journals assistant text and tool identifiers under `.agentdesk/` | Compaction, archive, deletion, sync |
+| Antigravity | `.agents/hooks.json` registers SessionStart, captures the conversation ID and transcript path, and injects a context pointer | Explicit sync. [Google's hooks](https://antigravity.google/docs/hooks/) expose Stop without a distinct SessionEnd or PreCompact. |
+
+`agentdesk brief`, `agentdesk timeline --limit 10`, `agentdesk research "query"` and `agentdesk note "finding" --cite README.md:1` use local state. `agentdesk sync` digests qualifying transcript deltas and then reconciles the project, including running its configured test command if present. Steward runs can incur provider charges. Antigravity uses the local `agy` binary in plan mode with per-process write, command and MCP denials. Use `stewardHarness` on the project to choose a different Steward.
+
+### Historical Phase 0 baseline
 
 - `pnpm format:check` (`oxfmt`) — passed (134 files)
 - `pnpm lint` (`oxlint`) — 0 warnings, 0 errors (104 files, 108 rules including `agentdesk/no-use-effect` and `agentdesk/prefer-use-reducer`)
@@ -55,9 +70,9 @@ Pre-existing local files on the machine (`docs/react-state.md`, `tools/oxlint-pl
 
 ---
 
-## 4. Next Steps: Start Phase 1
+## 4. Phase 1 implementation scope
 
-Commit Phase 0 first, then implement **Phase 1 — Harness Extension Core** (see Section 9 of [REWRITE.md](REWRITE.md)):
+See Section 9 of [REWRITE.md](REWRITE.md) for the original scope.
 
 ### 4.1 Daemon Services (`apps/daemon/src/services/`)
 
@@ -89,7 +104,7 @@ Add thin Hono handlers for:
 ### 4.3 CLI (`apps/cli/src/`)
 
 Add extension commands:
-- `agentdesk init [--harness claude|codex|opencode|all]` — registers repo, adds `.agentdesk/` and local hook files to `.git/info/exclude`, idempotently writes project-local `.claude/settings.local.json`, `.claude/skills/agentdesk/SKILL.md`, `.codex/hooks.json`, `.opencode/plugins/agentdesk.ts`, compiles initial `.agentdesk/context.md`.
+- `agentdesk init [--harness claude|codex|opencode|antigravity|all]` — registers repo, adds `.agentdesk/` and local hook files to `.git/info/exclude`, idempotently writes project-local `.claude/settings.local.json`, `.claude/skills/agentdesk/SKILL.md`, `.codex/hooks.json`, `.opencode/plugins/agentdesk.ts`, compiles initial `.agentdesk/context.md`.
 - `agentdesk hook <harness> <event>` — reads hook stdin JSON, posts to `/hooks/ingest` with short timeout, exits 0 cleanly even if daemon is offline so terminal harnesses are never blocked.
 - `agentdesk brief`, `agentdesk research [query]`, `agentdesk timeline [--limit N]`, `agentdesk note "<finding>" --cite <ref>`, `agentdesk sync`.
 
@@ -113,4 +128,4 @@ Add extension commands:
 
 - Follow [AGENTS.md](AGENTS.md): Effect v4 services (`Context.Service` + `Layer`), thin Hono handlers, `Schema.TaggedError` mapped exhaustively in `toHttpError`, Drizzle SQLite, append-only migrations going forward.
 - In `apps/web/src`: **never use `useState` or `useEffect`** (`agentdesk/prefer-use-reducer` and `agentdesk/no-use-effect` are lint errors). Use `useReducer`, TanStack Query, Zustand, and `useSyncExternalStore`.
-- Run `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` after each vertical slice.
+- Run `bun run format`, `bun run lint`, `bun run typecheck`, `bun run test`, and `bun run build` after each vertical slice.

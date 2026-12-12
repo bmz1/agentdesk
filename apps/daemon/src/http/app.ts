@@ -1,6 +1,17 @@
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { extname, resolve, sep } from "node:path"
-import { CreateProjectBody, UpdateHarnessSettingsBody, UpdateProjectBody } from "@agentdesk/contracts"
+import {
+  AttachSessionBody,
+  HookIngestBody,
+  TriggerStewardBody,
+  CreateNodeBody,
+  UpdateNodeBody,
+  CreateEdgeBody,
+  CreateResearchBody,
+  CreateProjectBody,
+  UpdateHarnessSettingsBody,
+  UpdateProjectBody
+} from "@agentdesk/contracts"
 import { observedSessions, stewardRuns } from "@agentdesk/db"
 import { redactSecrets } from "@agentdesk/harness-core"
 import { count, eq, inArray } from "drizzle-orm"
@@ -8,6 +19,12 @@ import { Effect, Stream } from "effect"
 import { Hono } from "hono"
 import { DaemonConfig, type DaemonConfigShape } from "../config"
 import type { AppRuntime } from "../runtime"
+import { Observer } from "../services/observer"
+import { Steward } from "../services/steward"
+import { Graph } from "../services/graph"
+import { Timeline } from "../services/timeline"
+import { Research } from "../services/research"
+import { ContextCompiler } from "../services/context-compiler"
 import { Database } from "../services/database"
 import { HarnessSettings } from "../services/harness-settings"
 import { Harnesses } from "../services/harnesses"
@@ -120,14 +137,27 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     )
   )
   app.post("/projects", (c) => respond(c, body(c, CreateProjectBody).pipe(Effect.flatMap((b) => Projects.use((p) => p.create(b)))), 201))
+  app.get("/projects/for-cwd", (c) =>
+    respond(
+      c,
+      Projects.use((p) => p.forCwd(c.req.query("cwd") ?? "").pipe(Effect.map((project) => ({ project: project ?? null }))))
+    )
+  )
   app.get("/projects/:id", (c) =>
     respond(
       c,
       Projects.use((p) => p.get(id(c)))
     )
   )
+  const refresh = (id: string) => Effect.tap(() => ContextCompiler.use((s) => s.refresh(id)))
   app.patch("/projects/:id", (c) =>
-    respond(c, body(c, UpdateProjectBody).pipe(Effect.flatMap((b) => Projects.use((p) => p.update(id(c), b)))))
+    respond(
+      c,
+      body(c, UpdateProjectBody).pipe(
+        Effect.flatMap((b) => Projects.use((p) => p.update(id(c), b))),
+        refresh(id(c))
+      )
+    )
   )
   app.delete("/projects/:id", (c) =>
     respond(
@@ -142,6 +172,133 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     )
   )
 
+  app.get("/projects/:id/graph", (c) =>
+    respond(
+      c,
+      Graph.use((g) => g.get(id(c)))
+    )
+  )
+  app.get("/projects/:id/nodes", (c) =>
+    respond(
+      c,
+      Graph.use((g) => g.get(id(c)).pipe(Effect.map((x) => x.nodes)))
+    )
+  )
+  app.post("/projects/:id/nodes", (c) =>
+    respond(
+      c,
+      body(c, CreateNodeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.create(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.patch("/projects/:id/nodes/:nodeId", (c) =>
+    respond(
+      c,
+      body(c, UpdateNodeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.update(id(c), c.req.param("nodeId"), b))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.delete("/projects/:id/nodes/:nodeId", (c) =>
+    respond(c, Graph.use((g) => g.remove(id(c), c.req.param("nodeId"))).pipe(refresh(id(c))))
+  )
+  app.post("/projects/:id/edges", (c) =>
+    respond(
+      c,
+      body(c, CreateEdgeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.addEdge(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.delete("/projects/:id/edges", (c) =>
+    respond(
+      c,
+      body(c, CreateEdgeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.removeEdge(id(c), b))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.get("/projects/:id/research", (c) =>
+    respond(
+      c,
+      Research.use((s) => s.list(id(c), c.req.query("q")))
+    )
+  )
+  app.post("/projects/:id/research", (c) =>
+    respond(
+      c,
+      body(c, CreateResearchBody).pipe(
+        Effect.flatMap((b) => Research.use((s) => s.save(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.put("/projects/:id/research/:itemId", (c) =>
+    respond(
+      c,
+      body(c, CreateResearchBody).pipe(
+        Effect.flatMap((b) => Research.use((s) => s.save(id(c), b, c.req.param("itemId")))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.delete("/projects/:id/research/:itemId", (c) =>
+    respond(c, Research.use((s) => s.remove(id(c), c.req.param("itemId"))).pipe(refresh(id(c))))
+  )
+  app.get("/projects/:id/timeline", (c) =>
+    respond(
+      c,
+      Timeline.use((s) => s.list(id(c), c.req.query()))
+    )
+  )
+  app.get("/projects/:id/context", (c) =>
+    respond(
+      c,
+      ContextCompiler.use((s) => s.preview(id(c), c.req.query("nodeId"), c.req.query("cwd")))
+    )
+  )
+  app.post("/projects/:id/context/compile", (c) =>
+    respond(
+      c,
+      ContextCompiler.use((s) => s.compileForProject(id(c)))
+    )
+  )
+
+  app.post("/hooks/ingest", (c) => respond(c, body(c, HookIngestBody).pipe(Effect.flatMap((b) => Observer.use((s) => s.ingest(b)))), 202))
+  app.get("/projects/:id/sessions", (c) =>
+    respond(
+      c,
+      Observer.use((s) => s.list(id(c)))
+    )
+  )
+  app.patch("/projects/:id/sessions/:sessionId", (c) =>
+    respond(
+      c,
+      body(c, AttachSessionBody).pipe(Effect.flatMap((b) => Observer.use((s) => s.attach(id(c), c.req.param("sessionId"), b.nodeId))))
+    )
+  )
+  app.get("/projects/:id/steward", (c) =>
+    respond(
+      c,
+      Steward.use((s) => s.list(id(c)))
+    )
+  )
+  app.post("/projects/:id/steward", (c) =>
+    respond(
+      c,
+      body(c, TriggerStewardBody).pipe(
+        Effect.flatMap((b) => Steward.use((s) => s.trigger(id(c), b, c.req.query("trigger") === "cli" ? "cli" : "manual")))
+      )
+    )
+  )
   // ---- workspaces ----------------------------------------------------------------
   app.get("/workspaces/:id/diff", (c) =>
     respond(
