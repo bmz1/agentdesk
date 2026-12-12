@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as MyIssuesRouteImport } from './routes/my-issues'
+import { Route as TodayRouteImport } from './routes/today'
 import { Route as AgentsIndexRouteImport } from './routes/agents.index'
 import { Route as IssuesIndexRouteImport } from './routes/issues.index'
 import { Route as IssuesTicketIdRouteImport } from './routes/issues.$ticketId'
@@ -35,6 +36,11 @@ const InboxRoute = InboxRouteImport.update({
 const MyIssuesRoute = MyIssuesRouteImport.update({
   id: '/my-issues',
   path: '/my-issues',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TodayRoute = TodayRouteImport.update({
+  id: '/today',
+  path: '/today',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AgentsIndexRoute = AgentsIndexRouteImport.update({
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
   '/my-issues': typeof MyIssuesRoute
+  '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
   '/my-issues': typeof MyIssuesRoute
+  '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/inbox': typeof InboxRoute
   '/my-issues': typeof MyIssuesRoute
+  '/today': typeof TodayRoute
   '/issues/$ticketId': typeof IssuesTicketIdRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
   '/workflows/$workflowId': typeof WorkflowsWorkflowIdRoute
@@ -133,6 +142,7 @@ export interface FileRouteTypes {
     | '/'
     | '/inbox'
     | '/my-issues'
+    | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
@@ -147,6 +157,7 @@ export interface FileRouteTypes {
     | '/'
     | '/inbox'
     | '/my-issues'
+    | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
@@ -161,6 +172,7 @@ export interface FileRouteTypes {
     | '/'
     | '/inbox'
     | '/my-issues'
+    | '/today'
     | '/issues/$ticketId'
     | '/projects/$projectId'
     | '/workflows/$workflowId'
@@ -176,6 +188,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   InboxRoute: typeof InboxRoute
   MyIssuesRoute: typeof MyIssuesRoute
+  TodayRoute: typeof TodayRoute
   IssuesTicketIdRoute: typeof IssuesTicketIdRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRouteWithChildren
   WorkflowsWorkflowIdRoute: typeof WorkflowsWorkflowIdRoute
@@ -207,6 +220,13 @@ declare module '@tanstack/react-router' {
       path: '/my-issues'
       fullPath: '/my-issues'
       preLoaderRoute: typeof MyIssuesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/today': {
+      id: '/today'
+      path: '/today'
+      fullPath: '/today'
+      preLoaderRoute: typeof TodayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/agents/': {
@@ -290,6 +310,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   InboxRoute: InboxRoute,
   MyIssuesRoute: MyIssuesRoute,
+  TodayRoute: TodayRoute,
   IssuesTicketIdRoute: IssuesTicketIdRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRouteWithChildren,
   WorkflowsWorkflowIdRoute: WorkflowsWorkflowIdRoute,

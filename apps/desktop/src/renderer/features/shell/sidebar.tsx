@@ -1,8 +1,24 @@
+import type * as React from "react"
 import { useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import { shortcutHint } from "@/lib/keymap"
-import { Bot, ChevronDown, ChevronsLeft, FolderGit2, Inbox, LayoutGrid, Plus, Search, Settings, Target, Workflow } from "lucide-react"
+import {
+  Bot,
+  ChevronDown,
+  ChevronsLeft,
+  FolderGit2,
+  Inbox,
+  LayoutGrid,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings,
+  SquarePen,
+  Sun,
+  Target,
+  Workflow
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Kbd, Tooltip } from "@/components/ui/misc"
 import { UNASSIGNED } from "@/features/board/issues-view"
@@ -17,8 +33,9 @@ import { UsageLimits } from "./usage-limits"
 const isMac = window.agentdesk?.platform === "darwin"
 
 const navItem =
-  "flex h-7 items-center gap-2 rounded-md px-2 text-[13px] text-fg-muted hover:bg-bg-muted hover:text-fg [&_svg]:size-3.5 [&_svg]:shrink-0"
-const active = { className: "bg-bg-muted !text-fg font-medium" }
+  "flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-fg hover:bg-fg/[0.05] [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-fg-muted"
+const active = { className: "bg-fg/[0.07] font-medium" }
+const sectionLabel = "px-2.5 pt-5 pb-1 text-[12px] text-fg-subtle"
 
 export const Sidebar = () => {
   const collapsed = useUi((s) => s.sidebarCollapsed)
@@ -47,10 +64,13 @@ export const Sidebar = () => {
 
   if (collapsed) {
     return (
-      <div className="flex w-12 flex-col items-center gap-1 border-r bg-bg-subtle pt-10">
+      <div className="flex w-12 flex-col items-center gap-1 bg-canvas pt-10">
         <Button variant="ghost" size="icon" onClick={toggle} aria-label="Expand sidebar">
           <ChevronsLeft className="rotate-180" />
         </Button>
+        <Link to="/today" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
+          <Sun />
+        </Link>
         <Link to="/inbox" className={cn(navItem, "w-8 justify-center px-0")} activeProps={active}>
           <Inbox />
         </Link>
@@ -65,31 +85,35 @@ export const Sidebar = () => {
   }
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r bg-bg-subtle">
-      <div className={cn("drag-region flex h-11 items-center justify-between pr-2", isMac ? "pl-20" : "pl-3")}>
-        <span className="no-drag text-[13px] font-semibold tracking-tight">AgentDesk</span>
-        <div className="no-drag flex gap-0.5">
-          <Button variant="ghost" size="icon" onClick={() => setCommandOpen(true)} aria-label="Search">
-            <Search />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => openCreate(undefined, "thread")}
-            aria-label={`New thread (${shortcutHint("newThread")})`}
-            title={`New thread (${shortcutHint("newThread")})`}
-            data-testid="new-ticket"
-          >
-            <Plus />
-          </Button>
-        </div>
+    <aside className="flex w-60 shrink-0 flex-col bg-canvas">
+      <div className={cn("drag-region flex h-11 items-center justify-end gap-0.5 pr-2", isMac ? "pl-20" : "pl-3")}>
+        {!isMac && <span className="no-drag mr-auto text-[13px] font-semibold tracking-tight">AgentDesk</span>}
+        <Button variant="ghost" size="icon" className="no-drag" onClick={toggle} aria-label="Collapse sidebar">
+          <PanelLeft />
+        </Button>
       </div>
-      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+      <div className="flex gap-1.5 px-2 pb-2">
+        <button
+          type="button"
+          onClick={() => openCreate(undefined, "thread")}
+          aria-label={`New thread (${shortcutHint("newThread")})`}
+          title={`New thread (${shortcutHint("newThread")})`}
+          data-testid="new-ticket"
+          className="flex h-8 flex-1 items-center justify-center gap-2 rounded-lg border bg-bg-elevated text-[13px] font-medium shadow-xs transition-colors hover:bg-bg-subtle active:scale-[0.98] [&_svg]:size-3.5"
+        >
+          <SquarePen /> New thread
+        </button>
+        <Button variant="ghost" size="icon" className="size-8" onClick={() => setCommandOpen(true)} aria-label="Search">
+          <Search />
+        </Button>
+      </div>
+      <nav className="flex flex-1 flex-col gap-px overflow-y-auto px-2 pb-2">
+        <Link to="/today" className={navItem} activeProps={active} data-testid="nav-today">
+          <Sun /> Today
+          {inboxCount > 0 && <CountPill>{inboxCount}</CountPill>}
+        </Link>
         <Link to="/inbox" className={navItem} activeProps={active}>
           <Inbox /> Inbox
-          {inboxCount > 0 && (
-            <span className="ml-auto rounded bg-warning/20 px-1.5 text-[11px] font-medium text-warning">{inboxCount}</span>
-          )}
         </Link>
         <Link to="/my-issues" className={navItem} activeProps={active}>
           <Target /> My issues
@@ -97,7 +121,7 @@ export const Sidebar = () => {
         <Link to="/agents" className={navItem} activeProps={active}>
           <Bot /> Agents
           {(activeSessions.data?.length ?? 0) > 0 && (
-            <span className="ml-auto rounded bg-accent/20 px-1.5 text-[11px] font-medium text-accent">{activeSessions.data!.length}</span>
+            <span className="ml-auto text-[11px] tabular-nums text-fg-subtle">{activeSessions.data!.length}</span>
           )}
         </Link>
         <Link to="/issues" className={navItem} activeProps={active} activeOptions={{ includeSearch: false }}>
@@ -113,12 +137,12 @@ export const Sidebar = () => {
             data-testid="nav-unassigned"
           >
             Unassigned
-            <span className="ml-auto rounded bg-bg-muted px-1.5 text-[11px] font-medium text-fg-muted">{unassigned.data!.length}</span>
+            <span className="ml-auto text-[11px] tabular-nums text-fg-subtle">{unassigned.data!.length}</span>
           </Link>
         )}
 
-        <div className="mt-4 flex items-center justify-between px-2 pb-1">
-          <span className="text-[11px] font-medium text-fg-subtle">Projects</span>
+        <div className={cn(sectionLabel, "flex items-center justify-between")}>
+          <span>Projects</span>
           <Link to="/projects" className="text-fg-subtle hover:text-fg" aria-label="Manage projects">
             <Plus className="size-3.5" />
           </Link>
@@ -138,12 +162,12 @@ export const Sidebar = () => {
                 >
                   <FolderGit2 />
                   <span className="truncate">{p.name}</span>
-                  <span className="ml-auto font-mono text-[10px] text-fg-subtle">{p.key}</span>
+                  <span className="ml-auto font-mono text-[10px] text-fg-subtle group-hover:hidden">{p.key}</span>
                 </Link>
                 <button
                   type="button"
                   onClick={() => openCreate(p.id, "thread")}
-                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-muted hover:text-fg"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-fg/[0.05] hover:text-fg"
                   aria-label={`New thread in ${p.name}`}
                   title="New thread / ticket"
                   data-testid="project-new-thread"
@@ -154,7 +178,7 @@ export const Sidebar = () => {
                   <button
                     type="button"
                     onClick={() => toggleProject(p.id)}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-muted hover:text-fg"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-lg text-fg-subtle opacity-0 group-hover:opacity-100 hover:bg-fg/[0.05] hover:text-fg focus-visible:opacity-100"
                     aria-label={folded ? `Show ${p.name} threads` : `Hide ${p.name} threads`}
                     title={folded ? "Show threads" : "Hide threads"}
                   >
@@ -172,7 +196,7 @@ export const Sidebar = () => {
           </Link>
         )}
 
-        <div className="mt-4" />
+        <div className={sectionLabel}>Library</div>
         <Link to="/workflows" className={navItem} activeProps={active}>
           <Workflow /> Workflows
         </Link>
@@ -180,7 +204,7 @@ export const Sidebar = () => {
           <Settings /> Settings
         </Link>
       </nav>
-      <div className="border-t px-3 py-2 text-[11px] text-fg-subtle">
+      <div className="mx-2 mb-2 rounded-xl border bg-bg-elevated/70 px-3 py-2 text-[11px] text-fg-subtle shadow-xs">
         <UsageLimits />
         <div className="flex items-center gap-1.5">
           <span className={cn("size-1.5 rounded-full", connected ? "bg-success" : "bg-danger")} />
@@ -198,3 +222,9 @@ export const Sidebar = () => {
     </aside>
   )
 }
+
+const CountPill = ({ children }: { children: React.ReactNode }) => (
+  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-accent-fg tabular-nums">
+    {children}
+  </span>
+)
