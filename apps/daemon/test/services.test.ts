@@ -2,11 +2,9 @@ import { describe, expect, it } from "@effect/vitest"
 import { agentSessions } from "@agentdesk/db"
 import { Duration, Effect, Fiber, Schedule } from "effect"
 import { TestClock } from "effect/testing"
-import { makeFakeJira } from "../../../packages/jira/test/fake-jira"
 import { toHttpError } from "../src/http/respond"
 import { EventLog } from "../src/services/event-log"
 import { Database } from "../src/services/database"
-import { TaskSync } from "../src/services/task-sync"
 import { Maintenance } from "../src/services/maintenance"
 import { Projects } from "../src/services/projects"
 import { Sessions } from "../src/services/sessions"
@@ -19,9 +17,6 @@ const awaitRun = (id: string) =>
   Workflows.use((w) => w.get(id)).pipe(
     Effect.repeat({ until: (r) => ["completed", "failed", "cancelled"].includes(r.status), schedule: Schedule.spaced("25 millis") })
   )
-
-/** Let real async I/O (fake fetch, SQLite callbacks) settle between virtual-time steps. */
-const settle = Effect.promise(() => new Promise((r) => setTimeout(r, 20)))
 
 describe("typed errors", () => {
   it.effect("services fail with tagged, schema-backed errors that map exhaustively to HTTP", () =>
@@ -77,37 +72,6 @@ describe("time-dependent behaviour on the Effect Clock (TestClock)", () => {
       expect(yield* Maintenance.use((m) => m.pruneTranscripts)).toBe(0) // idempotent
     }).pipe(Effect.provide(TestApp({ retentionDays: 30 })))
   )
-
-  it.effect("source pollers back off exponentially after failures", () => {
-    const fake = makeFakeJira({ deployment: "cloud", issues: [] })
-    fake.state.failAuth = true
-    return Effect.gen(function* () {
-      yield* TaskSync.use((t) =>
-        t.create({
-          provider: "jira",
-          name: "c",
-          token: "t",
-          pollIntervalSec: 60,
-          settings: { deployment: "cloud", baseUrl: "https://x.atlassian.net", principal: "me@x", jql: "project = X" }
-        })
-      )
-      yield* settle
-      expect(fake.state.calls).toHaveLength(1) // first poll runs immediately and fails
-      // 1 failure → wait 2 × 60s; 2 failures → 4 × 60s.
-      yield* TestClock.adjust(Duration.seconds(119))
-      yield* settle
-      expect(fake.state.calls).toHaveLength(1)
-      yield* TestClock.adjust(Duration.seconds(1))
-      yield* settle
-      expect(fake.state.calls).toHaveLength(2)
-      yield* TestClock.adjust(Duration.seconds(239))
-      yield* settle
-      expect(fake.state.calls).toHaveLength(2)
-      yield* TestClock.adjust(Duration.seconds(1))
-      yield* settle
-      expect(fake.state.calls).toHaveLength(3)
-    }).pipe(Effect.provide(TestApp({ enableSourcePolling: true }, { sources: { fetch: fake.fetch } })))
-  })
 })
 
 describe("workflow scheduling (FiberMap + Semaphores)", () => {

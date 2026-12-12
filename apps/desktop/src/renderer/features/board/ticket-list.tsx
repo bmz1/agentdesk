@@ -1,6 +1,6 @@
 import type { AgentSession, Ticket } from "@agentdesk/contracts"
 import { Link } from "@tanstack/react-router"
-import { BOARD_COLUMNS, NeedsInputDot, PriorityIcon, RunStatusBadge, SessionStateBadge, SourceBadge, StatusIcon } from "@/components/status"
+import { BOARD_COLUMNS, NeedsInputDot, PriorityIcon, RunStatusBadge, SessionStateBadge, StatusIcon } from "@/components/status"
 import { EmptyState } from "@/components/ui/misc"
 import { ticketSession } from "@/lib/agent-state"
 import { relativeTime } from "@/lib/utils"
@@ -43,7 +43,6 @@ export const TicketList = ({
                   {(t.latestRun?.needsInput || session?.state === "waiting_for_approval") && <NeedsInputDot />}
                   {session && <SessionStateBadge state={session.state} />}
                   {t.latestRun && <RunStatusBadge status={t.latestRun.status} />}
-                  <SourceBadge ticket={t} />
                   {projectNames && <span className="w-28 truncate text-xs text-fg-subtle">{projectLabel(projectNames, t.projectId)}</span>}
                   <span className="w-16 text-right text-[11px] text-fg-subtle">{relativeTime(t.lastActivityAt)}</span>
                 </Link>

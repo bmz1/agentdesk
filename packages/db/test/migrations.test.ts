@@ -441,11 +441,41 @@ describe("migration 11: global external tickets", () => {
       id: 999,
       name: "bad",
       foreignKeysOff: true,
-      sql: "INSERT INTO ticket_external_links (ticket_id,provider,connection_id,remote_id,display_key,url,last_seen_at) VALUES ('ghost','jira','c','r','K-1','u','now');"
+      sql: "INSERT INTO agent_sessions (id,ticket_id,harness,state,cwd,created_at,updated_at) VALUES ('s','ghost','mock','idle','/','now','now');"
     }
     expect(() => migrate(sqlite, [...migrations, bad])).toThrow(/broke foreign keys/)
-    expect(sqlite.prepare("SELECT count(*) AS n FROM ticket_external_links").get()).toEqual({ n: 0 })
+    expect(sqlite.prepare("SELECT count(*) AS n FROM agent_sessions").get()).toEqual({ n: 0 })
     expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1)
+    sqlite.close()
+  })
+})
+
+describe("migration 12: remove task sources", () => {
+  it("drops sync tables and never-worked unassigned imports, and keeps worked tickets as local", () => {
+    const Database = require("better-sqlite3")
+    const sqlite = new Database(":memory:")
+    sqlite.pragma("foreign_keys = ON")
+    migrate(
+      sqlite,
+      migrations.filter((m) => m.id < 12)
+    )
+    sqlite.exec(`
+      INSERT INTO projects (id,key,name,repo_path,default_branch,git_provider,default_harness,permission_mode,created_at,updated_at)
+        VALUES ('p','P','P','/r','main','none','mock','ask','now','now');
+      INSERT INTO tickets (id,project_id,number,title,status,priority,source_kind,created_at,updated_at,last_activity_at) VALUES
+        ('idle-import',NULL,0,'a','todo','none','jira','now','now','now'),
+        ('worked',      'p', 1,'b','todo','none','jira','now','now','now');
+      INSERT INTO activity_events (kind,message,ticket_id,actor,at) VALUES ('ticket.created','x','idle-import','system','now');
+      INSERT INTO agent_sessions (id,ticket_id,harness,state,cwd,created_at,updated_at) VALUES ('s','worked','mock','closed','/','now','now');
+    `)
+    migrate(sqlite, migrations)
+    expect(sqlite.prepare("SELECT id, source_kind FROM tickets").all()).toEqual([{ id: "worked", source_kind: "local" }])
+    expect(sqlite.prepare("SELECT count(*) AS n FROM activity_events").get()).toEqual({ n: 0 })
+    const tables = (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map(
+      (t) => t.name
+    )
+    expect(tables).not.toContain("source_connections")
+    expect(tables).not.toContain("ticket_external_links")
     sqlite.close()
   })
 })

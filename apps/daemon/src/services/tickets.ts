@@ -1,15 +1,6 @@
-import {
-  LOCAL_SOURCE,
-  type BoardStatus,
-  CreateTicketBody,
-  ExternalLink,
-  RunSummary,
-  Ticket,
-  TicketSource,
-  UpdateTicketBody
-} from "@agentdesk/contracts"
-import { agentSessions, projects, ticketExternalLinks, tickets, workflowRuns } from "@agentdesk/db"
-import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm"
+import { type BoardStatus, CreateTicketBody, RunSummary, Ticket, UpdateTicketBody } from "@agentdesk/contracts"
+import { agentSessions, projects, tickets, workflowRuns } from "@agentdesk/db"
+import { and, desc, eq, inArray, isNotNull, notInArray, sql } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { BadRequest, type DbError, NotFound } from "../errors"
 import { newId, nowIso } from "../util"
@@ -19,9 +10,6 @@ import { Notices } from "./notices"
 
 export interface TicketFilter {
   readonly projectId?: string
-  /** true: only tickets not assigned to a project (imported from a task source). */
-  readonly unassigned?: boolean
-  readonly source?: TicketSource
   readonly status?: BoardStatus
   readonly q?: string
   readonly pinned?: boolean
@@ -64,29 +52,26 @@ export const loadTickets = (database: DatabaseShape, filter: TicketFilter = {}) 
         : []
       const keyIds = database.sqlite
         .prepare(
-          `SELECT t.id FROM tickets t LEFT JOIN projects p ON p.id = t.project_id
-           LEFT JOIN ticket_external_links l ON l.ticket_id = t.id
-           WHERE upper(l.display_key) LIKE ? OR upper(p.key || '-' || t.number) LIKE ? LIMIT 500`
+          `SELECT t.id FROM tickets t JOIN projects p ON p.id = t.project_id
+           WHERE upper(p.key || '-' || t.number) LIKE ? LIMIT 500`
         )
-        .all(`%${q.toUpperCase()}%`, `%${q.toUpperCase()}%`) as Array<{ id: string }>
+        .all(`%${q.toUpperCase()}%`) as Array<{ id: string }>
       const found = new Set([...ftsIds, ...keyIds].map((r) => r.id))
       idFilter = idFilter ? idFilter.filter((id) => found.has(id)) : [...found]
       if (idFilter.length === 0) return []
     }
     const where = and(
-      filter.projectId ? eq(tickets.projectId, filter.projectId) : undefined,
-      filter.unassigned ? isNull(tickets.projectId) : undefined,
-      filter.source ? eq(tickets.sourceKind, filter.source) : undefined,
+      // Rows without a project predate the removal of task sources and cannot be worked on.
+      filter.projectId ? eq(tickets.projectId, filter.projectId) : isNotNull(tickets.projectId),
       filter.status ? eq(tickets.status, filter.status) : undefined,
       filter.pinned !== undefined ? eq(tickets.pinned, filter.pinned) : undefined,
       filter.tracked !== undefined ? eq(tickets.tracked, filter.tracked) : undefined,
       idFilter ? inArray(tickets.id, idFilter) : undefined
     )
     const rows = db
-      .select({ t: tickets, projectKey: projects.key, link: ticketExternalLinks })
+      .select({ t: tickets, projectKey: projects.key })
       .from(tickets)
-      .leftJoin(projects, eq(projects.id, tickets.projectId))
-      .leftJoin(ticketExternalLinks, eq(ticketExternalLinks.ticketId, tickets.id))
+      .innerJoin(projects, eq(projects.id, tickets.projectId))
       .where(where)
       .orderBy(tickets.sortOrder, desc(tickets.updatedAt))
       .all()
@@ -118,32 +103,19 @@ export const loadTickets = (database: DatabaseShape, filter: TicketFilter = {}) 
       if (!activeSessions.has(s.ticketId)) activeSessions.set(s.ticketId, s)
     }
 
-    return rows.map(({ t, projectKey, link }) => {
-      const external: ExternalLink | null = link
-        ? {
-            provider: link.provider,
-            remoteId: link.remoteId,
-            displayKey: link.displayKey,
-            url: link.url,
-            remoteStatus: link.remoteStatus,
-            remoteAssignee: link.remoteAssignee,
-            remoteUpdatedAt: link.remoteUpdatedAt,
-            remoteState: link.remoteState === "missing" ? "missing" : "active"
-          }
-        : null
+    return rows.map(({ t, projectKey }) => {
       const session = activeSessions.get(t.id)
       const run = latestRuns.get(t.id) ?? null
       return {
         id: t.id,
-        projectId: t.projectId,
+        projectId: t.projectId!,
         number: t.number,
-        identifier: external?.displayKey ?? `${projectKey}-${t.number}`,
+        identifier: `${projectKey}-${t.number}`,
         title: t.title,
         description: t.description,
         acceptanceCriteria: t.acceptanceCriteria,
         status: t.status as BoardStatus,
         priority: t.priority as Ticket["priority"],
-        source: t.sourceKind as TicketSource,
         harness: (t.harness as Ticket["harness"]) ?? null,
         model: t.model ?? null,
         effort: t.effort ?? null,
@@ -156,7 +128,6 @@ export const loadTickets = (database: DatabaseShape, filter: TicketFilter = {}) 
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
         lastActivityAt: t.lastActivityAt,
-        external,
         latestRun: run && session?.state === "waiting_for_approval" ? { ...run, needsInput: true } : run,
         activeSessionId: session?.id ?? null
       } satisfies Ticket
@@ -192,13 +163,10 @@ export const TicketsLive = Layer.effect(
 
     /**
      * A ticket can change project only while nothing is working on it: a live agent or run
-     * holds a worktree of the old project's repository. Local tickets always need a project.
+     * holds a worktree of the old project's repository.
      */
-    const checkMovable = (t: Ticket, to: string | null) =>
+    const checkMovable = (t: Ticket) =>
       Effect.gen(function* () {
-        if (to === null && t.source === LOCAL_SOURCE) {
-          return yield* new BadRequest({ message: "Local tickets always belong to a project" })
-        }
         if (t.activeSessionId) return yield* new BadRequest({ message: "Stop the active agent before changing the ticket's project" })
         const active = yield* use((db) =>
           db
@@ -258,14 +226,9 @@ export const TicketsLive = Layer.effect(
       yield* Effect.annotateCurrentSpan({ ticketId: id })
       const before = yield* get(id)
       const updatedAt = yield* nowIso
-      if (before.source !== LOCAL_SOURCE && (body.title !== undefined || body.description !== undefined)) {
-        return yield* new BadRequest({
-          message: `Title and description of ${before.source} tickets are owned by the source (read-only sync)`
-        })
-      }
       if (body.projectId) yield* ensureProject(body.projectId)
       const move = body.projectId !== undefined && body.projectId !== before.projectId
-      if (move) yield* checkMovable(before, body.projectId ?? null)
+      if (move) yield* checkMovable(before)
       yield* tx((db) =>
         db
           .update(tickets)
@@ -291,29 +254,26 @@ export const TicketsLive = Layer.effect(
             ...(body.pinned !== undefined && { pinned: body.pinned }),
             ...(body.tracked !== undefined && { tracked: body.tracked }),
             ...(body.sortOrder !== undefined && { sortOrder: body.sortOrder }),
-            // A ticket takes the next number of the project it joins; 0 while unassigned.
-            ...(move && { projectId: body.projectId ?? null, number: body.projectId ? nextTicketNumber(database, body.projectId) : 0 }),
+            // A ticket takes the next number of the project it joins.
+            ...(move && body.projectId && { projectId: body.projectId, number: nextTicketNumber(database, body.projectId) }),
             updatedAt
           })
           .where(eq(tickets.id, id))
           .run()
       )
       if (move) {
-        const name = (projectId: string | null) =>
-          projectId
-            ? use(
-                (db) =>
-                  db.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).get()?.name ?? "a deleted project"
-              )
-            : Effect.succeed(null)
+        const name = (projectId: string) =>
+          use(
+            (db) => db.select({ name: projects.name }).from(projects).where(eq(projects.id, projectId)).get()?.name ?? "a deleted project"
+          )
         const from = yield* name(before.projectId)
-        const to = yield* name(body.projectId ?? null)
+        const to = yield* name(body.projectId!)
         yield* activity.record({
           kind: "ticket.project",
-          message: to ? (from ? `Moved from ${from} to ${to}` : `Assigned to ${to}`) : `Unassigned from ${from}`,
+          message: `Moved from ${from} to ${to}`,
           ticketId: id,
           actor,
-          data: { from: before.projectId, to: body.projectId ?? null }
+          data: { from: before.projectId, to: body.projectId }
         })
       }
       if (body.status !== undefined && body.status !== before.status) {
@@ -340,7 +300,6 @@ export const TicketsLive = Layer.effect(
 
     const remove = Effect.fn("Tickets.remove")(function* (id: string) {
       const t = yield* get(id)
-      if (t.source !== "local") return yield* new BadRequest({ message: "Only local tickets can be deleted" })
       if (t.activeSessionId) return yield* new BadRequest({ message: "Stop the active agent session first" })
       yield* tx((db) => {
         const runIds = db.select({ id: workflowRuns.id }).from(workflowRuns).where(eq(workflowRuns.ticketId, id)).all()

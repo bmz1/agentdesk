@@ -17,7 +17,7 @@ export const makeRepo = () => {
 
 /**
  * The real application Layer (SQLite, services, process spawner) on a fresh
- * temp data dir, with the mock harness and in-memory credentials. Built inside
+ * temp data dir, with the mock harness. Built inside
  * each test so services pick up that test's TestClock / tracer.
  */
 export const TestApp = (overrides: ConfigOverrides = {}, options: AppLayerOptions = {}) =>
@@ -26,12 +26,11 @@ export const TestApp = (overrides: ConfigOverrides = {}, options: AppLayerOption
       dataDir: mkdtempSync(join(tmpdir(), "agentdesk-svc-")),
       port: 0,
       token: "test",
-      enableSourcePolling: false,
       logFile: undefined,
       otlpEndpoint: undefined,
       ...overrides
     }).pipe(
-      Effect.map((config) => makeAppLayer(config, { adapters: [makeMockAdapter({ delayMs: 0 })], credentialStore: "memory", ...options })),
+      Effect.map((config) => makeAppLayer(config, { adapters: [makeMockAdapter({ delayMs: 0 })], ...options })),
       Effect.orDie
     )
   )

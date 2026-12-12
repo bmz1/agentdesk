@@ -1,6 +1,6 @@
 import type { AgentSession, Ticket } from "@agentdesk/contracts"
 import { Link } from "@tanstack/react-router"
-import { HARNESS_LABELS, NeedsInputDot, PriorityIcon, RunStatusBadge, SessionStateBadge, SourceBadge } from "@/components/status"
+import { HARNESS_LABELS, NeedsInputDot, PriorityIcon, RunStatusBadge, SessionStateBadge } from "@/components/status"
 import { cn, relativeTime } from "@/lib/utils"
 
 export const TicketCard = ({
@@ -36,7 +36,6 @@ export const TicketCard = ({
       </div>
       <div className="mt-1 line-clamp-2 text-[13px] leading-snug">{ticket.title}</div>
       <div className="mt-2 flex flex-wrap items-center gap-1">
-        <SourceBadge ticket={ticket} />
         {ticket.latestRun && <RunStatusBadge status={ticket.latestRun.status} />}
         {session && <SessionStateBadge state={session.state} />}
         {ticket.harness && <span className="text-[11px] text-fg-subtle">{HARNESS_LABELS[ticket.harness]}</span>}

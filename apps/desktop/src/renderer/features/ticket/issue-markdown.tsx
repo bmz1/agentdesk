@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
 import { Code } from "../session/markdown"
 
 /**
- * Renders an issue description synced from a task source (Jira, Linear) as Markdown.
+ * Renders issue-style Markdown text.
  * The text is untrusted: raw HTML stays text (TanStack Markdown's default, `allowHtml` is
  * never set), executable URLs are dropped by the parser, links open in the system browser,
  * and images are shown as links so viewing a ticket never fetches remote content.

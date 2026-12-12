@@ -18,7 +18,7 @@ import {
   PinOff,
   Columns2
 } from "lucide-react"
-import { BOARD_COLUMNS, RunStatusBadge, SourceBadge } from "@/components/status"
+import { BOARD_COLUMNS, RunStatusBadge } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
 import { EmptyState, Spinner, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc"
@@ -87,7 +87,6 @@ export const TicketDetail = ({
           <ChevronLeft className="size-4" />
         </Link>
         <span className="font-mono text-xs text-fg-muted">{t.identifier}</span>
-        <SourceBadge ticket={t} />
         {t.latestRun && <RunStatusBadge status={t.latestRun.status} />}
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" data-testid="ticket-heading">
           {t.title}

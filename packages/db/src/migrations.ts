@@ -454,5 +454,23 @@ ALTER TABLE source_connections_new RENAME TO source_connections;
 CREATE INDEX source_connections_provider_idx ON source_connections(provider);
 ALTER TABLE source_sync_state DROP COLUMN unrouted;
 `
+  },
+  {
+    id: 12,
+    name: "remove_task_sources",
+    // Jira/Linear sync is gone. Imported tickets that were never assigned to a project had no
+    // sessions or runs (agents need a project), so they are dropped with their activity. Tickets
+    // already worked on keep their history and become ordinary local work. Secrets the sync
+    // stored in the OS credential store are left there; the user can remove them.
+    sql: /* sql */ `
+DROP TABLE ticket_external_links;
+DROP TABLE source_sync_state;
+DROP TABLE source_connections;
+DELETE FROM activity_events WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id IS NULL);
+DELETE FROM approvals WHERE ticket_id IN (SELECT id FROM tickets WHERE project_id IS NULL);
+DELETE FROM tickets WHERE project_id IS NULL AND id NOT IN (SELECT ticket_id FROM agent_sessions)
+  AND id NOT IN (SELECT ticket_id FROM workflow_runs);
+UPDATE tickets SET source_kind = 'local';
+`
   }
 ]

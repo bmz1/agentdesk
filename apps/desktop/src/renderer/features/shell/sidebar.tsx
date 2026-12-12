@@ -21,7 +21,6 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Kbd, Tooltip } from "@/components/ui/misc"
-import { UNASSIGNED } from "@/features/board/issues-view"
 import { notificationCount } from "@/lib/agent-state"
 import { bridge } from "@/lib/connection"
 import { q } from "@/lib/queries"
@@ -43,8 +42,6 @@ export const Sidebar = () => {
   const openCreate = useUi((s) => s.openCreateTicket)
   const setCommandOpen = useUi((s) => s.setCommandOpen)
   const projects = useQuery(q.projects())
-  // Tickets imported from task sources wait here until someone assigns them to a project.
-  const unassigned = useQuery(q.tickets({ unassigned: true, tracked: true }))
   const pending = useQuery(q.approvals(true))
   const activeSessions = useQuery(q.sessions(true))
   const connected = useUi((s) => s.daemonConnected)
@@ -127,19 +124,6 @@ export const Sidebar = () => {
         <Link to="/issues" className={navItem} activeProps={active} activeOptions={{ includeSearch: false }}>
           <LayoutGrid /> All issues
         </Link>
-        {(unassigned.data?.length ?? 0) > 0 && (
-          <Link
-            to="/issues"
-            search={{ project: UNASSIGNED }}
-            className={cn(navItem, "pl-8")}
-            activeProps={active}
-            activeOptions={{ includeSearch: true }}
-            data-testid="nav-unassigned"
-          >
-            Unassigned
-            <span className="ml-auto text-[11px] tabular-nums text-fg-subtle">{unassigned.data!.length}</span>
-          </Link>
-        )}
 
         <div className={cn(sectionLabel, "flex items-center justify-between")}>
           <span>Projects</span>

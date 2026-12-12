@@ -1,16 +1,5 @@
 import { Schema } from "effect"
-import {
-  ApprovalDecision,
-  BoardStatus,
-  GitProvider,
-  HarnessId,
-  PermissionMode,
-  Priority,
-  RunStatus,
-  SessionState,
-  StepState,
-  TicketSource
-} from "./ids"
+import { ApprovalDecision, BoardStatus, GitProvider, HarnessId, PermissionMode, Priority, RunStatus, SessionState, StepState } from "./ids"
 
 const NullableString = Schema.NullOr(Schema.String)
 
@@ -33,20 +22,6 @@ export const Project = Schema.Struct({
 })
 export type Project = typeof Project.Type
 
-export const ExternalLink = Schema.Struct({
-  /** Task source id ("jira", "linear", …). */
-  provider: Schema.String,
-  remoteId: Schema.String,
-  displayKey: Schema.String,
-  url: Schema.String,
-  remoteStatus: NullableString,
-  remoteAssignee: NullableString,
-  remoteUpdatedAt: NullableString,
-  /** "active" | "missing" (out of scope / deleted / no permission) */
-  remoteState: Schema.Literals(["active", "missing"])
-})
-export type ExternalLink = typeof ExternalLink.Type
-
 export const RunSummary = Schema.Struct({
   id: Schema.String,
   status: RunStatus,
@@ -57,18 +32,16 @@ export type RunSummary = typeof RunSummary.Type
 
 export const Ticket = Schema.Struct({
   id: Schema.String,
-  /** Null for a ticket imported from a task source that is not assigned to a project yet. */
-  projectId: NullableString,
-  /** Per-project number; 0 while unassigned. */
+  projectId: Schema.String,
+  /** Per-project number. */
   number: Schema.Number,
-  /** Human identifier: Jira key when linked, `<PROJECT>-<n>` otherwise. */
+  /** Human identifier: `<PROJECT>-<n>`. */
   identifier: Schema.String,
   title: Schema.String,
   description: Schema.String,
   acceptanceCriteria: Schema.String,
   status: BoardStatus,
   priority: Priority,
-  source: TicketSource,
   harness: Schema.NullOr(HarnessId),
   /** Model for the ticket's harness; null uses the harness' own default. */
   model: NullableString,
@@ -85,7 +58,6 @@ export const Ticket = Schema.Struct({
   createdAt: Schema.String,
   updatedAt: Schema.String,
   lastActivityAt: Schema.String,
-  external: Schema.NullOr(ExternalLink),
   latestRun: Schema.NullOr(RunSummary),
   activeSessionId: NullableString
 })
@@ -276,52 +248,6 @@ export const HarnessDetection = Schema.Struct({
   capabilities: Schema.optional(HarnessCapabilities)
 })
 export type HarnessDetection = typeof HarnessDetection.Type
-
-/** A configured task source connection (provider-specific settings are validated by its adapter). */
-export const SourceConnection = Schema.Struct({
-  id: Schema.String,
-  provider: Schema.String,
-  name: Schema.String,
-  settings: Schema.Unknown,
-  pollIntervalSec: Schema.Number,
-  enabled: Schema.Boolean,
-  hasCredential: Schema.Boolean,
-  lastSyncAt: NullableString,
-  lastFullSyncAt: NullableString,
-  lastError: NullableString,
-  createdAt: Schema.String
-})
-export type SourceConnection = typeof SourceConnection.Type
-
-export const SourceField = Schema.Struct({
-  key: Schema.String,
-  label: Schema.String,
-  type: Schema.Literals(["text", "url", "textarea", "select", "number"]),
-  required: Schema.optional(Schema.Boolean),
-  placeholder: Schema.optional(Schema.String),
-  hint: Schema.optional(Schema.String),
-  default: Schema.optional(Schema.String),
-  options: Schema.optional(Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })))
-})
-export type SourceField = typeof SourceField.Type
-
-/** Describes an available task source so any UI can render its connection form. */
-export const SourceDescriptor = Schema.Struct({
-  id: Schema.String,
-  displayName: Schema.String,
-  description: Schema.String,
-  fields: Schema.Array(SourceField),
-  credential: Schema.Struct({ label: Schema.String, hint: Schema.String, required: Schema.Boolean })
-})
-export type SourceDescriptor = typeof SourceDescriptor.Type
-
-export interface SyncResult {
-  readonly fetched: number
-  readonly created: number
-  readonly updated: number
-  readonly missing: number
-  readonly full: boolean
-}
 
 export const DaemonInfo = Schema.Struct({
   version: Schema.String,

@@ -1,4 +1,4 @@
-import type { HarnessId, TicketSource } from "@agentdesk/contracts"
+import type { HarnessId } from "@agentdesk/contracts"
 import { useQuery } from "@tanstack/react-query"
 import { Columns3, List, Plus, Search } from "lucide-react"
 import { useEffect, useMemo, useRef } from "react"
@@ -15,15 +15,8 @@ import { cn } from "@/lib/utils"
 import { Board } from "./board"
 import { TicketList } from "./ticket-list"
 
-/** `project` filter value for tickets imported from a task source and not assigned yet. */
-export const UNASSIGNED = "unassigned"
-
-export const projectFilter = (project: string | undefined): Pick<TicketQuery, "projectId" | "unassigned"> =>
-  project === UNASSIGNED ? { unassigned: true } : { projectId: project }
-
 export interface IssuesSearch {
   view?: "board" | "list"
-  source?: TicketSource
   q?: string
   project?: string
   harness?: HarnessId
@@ -32,7 +25,6 @@ export interface IssuesSearch {
 
 export const validateIssuesSearch = (s: Record<string, unknown>): IssuesSearch => ({
   view: s.view === "list" ? "list" : s.view === "board" ? "board" : undefined,
-  source: typeof s.source === "string" && /^[a-z0-9_-]+$/.test(s.source) ? s.source : undefined,
   q: typeof s.q === "string" && s.q ? s.q : undefined,
   project: typeof s.project === "string" && s.project ? s.project : undefined,
   harness: typeof s.harness === "string" && Object.hasOwn(HARNESS_LABELS, s.harness) ? (s.harness as HarnessId) : undefined,
@@ -76,11 +68,10 @@ export const IssuesView = ({
     }
     setView(scope, urlSearch)
   }, [scope, urlSearch])
-  const projectId = fixedProjectId ?? (search.project === UNASSIGNED ? undefined : search.project)
+  const projectId = fixedProjectId ?? search.project
   // Threads live in the sidebar and Agents; the board shows tracked work. Pinned items show either way.
   const query: TicketQuery = {
-    ...projectFilter(fixedProjectId ?? search.project),
-    source: search.source,
+    projectId,
     q: search.q,
     pinned: pinnedOnly,
     tracked: pinnedOnly ? undefined : true
@@ -96,7 +87,6 @@ export const IssuesView = ({
       (!search.attention || t.latestRun?.needsInput || (session && agentGroup(session.state) === "attention"))
     )
   })
-  const sources = useQuery(q.sources())
   const projectNames = useMemo(() => new Map((projects.data ?? []).map((p) => [p.id, p.name])), [projects.data])
   const openCreate = useUi((s) => s.openCreateTicket)
   const [text, setText] = useDraft(search.q ?? "")
@@ -105,7 +95,7 @@ export const IssuesView = ({
       if ((text || undefined) !== search.q) onSearch({ ...search, q: text || undefined })
     }, 250)
     return () => clearTimeout(id)
-  }, [text, search.q, search.source, search.project, search.view, search.harness, search.attention, scope])
+  }, [text, search.q, search.project, search.view, search.harness, search.attention, scope])
 
   const view = search.view ?? "board"
   return (
@@ -118,19 +108,6 @@ export const IssuesView = ({
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-fg-subtle" />
           <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Filter…" className="w-56 pl-7" data-testid="filter" />
         </div>
-        <Select
-          aria-label="Filter tickets by source"
-          value={search.source ?? ""}
-          onChange={(e) => onSearch({ ...search, source: (e.target.value || undefined) as TicketSource })}
-        >
-          <option value="">All sources</option>
-          <option value="local">Local</option>
-          {(sources.data ?? []).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.displayName}
-            </option>
-          ))}
-        </Select>
         {!fixedProjectId && (
           <Select
             aria-label="Filter tickets by project"
@@ -138,7 +115,6 @@ export const IssuesView = ({
             onChange={(e) => onSearch({ ...search, project: e.target.value || undefined })}
           >
             <option value="">All projects</option>
-            <option value={UNASSIGNED}>Unassigned</option>
             {(projects.data ?? []).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

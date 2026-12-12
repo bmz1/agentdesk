@@ -2,7 +2,7 @@
 
 ## Runtime topology
 
-- **Daemon** (`apps/daemon`) is the only component that owns state and processes. It owns SQLite, agent subprocesses, workflow execution, Jira polling and recovery. It listens on `127.0.0.1` only and writes `~/.agentdesk/daemon.json` (URL, token, pid) for discovery. Only one daemon can run per data directory; this is enforced by `daemon.lock`.
+- **Daemon** (`apps/daemon`) is the only component that owns state and processes. It owns SQLite, agent subprocesses, workflow execution and recovery. It listens on `127.0.0.1` only and writes `~/.agentdesk/daemon.json` (URL, token, pid) for discovery. Only one daemon can run per data directory; this is enforced by `daemon.lock`.
 - **Electron main** (`apps/desktop/src/main`) creates the window and exposes a narrow preload bridge (connection info, open http(s) links, reveal path, pick directory). It starts the daemon detached if none is running, and never owns agents.
 - **Renderer** is a static Vite SPA. TanStack Router provides file-based routes with typed search params for filters and tabs, TanStack Query holds server state, and Zustand holds transient UI state only.
 
@@ -15,11 +15,11 @@ The daemon is an Effect application end to end; Hono is only the transport.
 | Services | `Context.Service` classes, implementations returned with `Service.of`, wired as `Layer`s (`runtime.ts`). Infrastructure services carry a `static layer`. |
 | Composition root | `server.ts` resolves config with `Config`, builds one `ManagedRuntime` from the app `Layer`, and disposes it on shutdown (closing every scope: agent processes, pollers, run executors). |
 | HTTP bridge | Each Hono handler is one Effect run on the runtime (`http/respond.ts`): services via `Service.use`, bodies decoded with `Schema`, a server span per route, interruption on client disconnect (`AbortSignal`). |
-| Errors | All expected failures are `Schema.TaggedError`s (`NotFound`, `BadRequest`, `Conflict`, `DbError`, `HarnessError`, `GitError`, `PullRequestError`, `JiraError`, `WorkflowValidationError`, `SchemaError`), unioned as `AppError` and mapped to HTTP by an exhaustive `switch` (`toHttpError`): adding an error without a mapping is a compile error. Defects are logged with their `Cause` and become 500s. The workflow engine is fully typed (`StepError`); typed step failures become failed attempts that feed retries. |
+| Errors | All expected failures are `Schema.TaggedError`s (`NotFound`, `BadRequest`, `Conflict`, `DbError`, `HarnessError`, `GitError`, `PullRequestError`, `WorkflowValidationError`, `SchemaError`), unioned as `AppError` and mapped to HTTP by an exhaustive `switch` (`toHttpError`): adding an error without a mapping is a compile error. Defects are logged with their `Cause` and become 500s. The workflow engine is fully typed (`StepError`); typed step failures become failed attempts that feed retries. |
 | Processes | Agent harnesses and short commands run through `effect/process` (`ChildProcess` + `ChildProcessSpawner`, Node implementation from `@effect/platform-node`): detached process groups, SIGTERM→SIGKILL escalation on scope close. Services capture the spawner in their layer, so their interfaces stay free of it. |
-| Concurrency | Session consumers and Jira pollers are supervised in `FiberMap`s. The workflow scheduler admits runs FIFO through a per-project `Semaphore` and then a global one, executors in a `FiberMap` (cancel = remove). Codex prompts flow through a `Queue` drained by a scoped turn-loop fiber; mock turns live in a `FiberHandle` so interrupt is real fiber interruption. |
-| Time | All timestamps come from `Clock` (`util.nowIso`); polling and retention are `Schedule`s (Jira backoff via `Schedule.modifyDelay`), so tests drive them with `TestClock`. |
-| Config & secrets | `Config.all` over the environment (validated ints/ports, options, defaults); the API token and Jira tokens are `Redacted` across service boundaries. |
+| Concurrency | Session consumers are supervised in `FiberMap`s. The workflow scheduler admits runs FIFO through a per-project `Semaphore` and then a global one, executors in a `FiberMap` (cancel = remove). Codex prompts flow through a `Queue` drained by a scoped turn-loop fiber; mock turns live in a `FiberHandle` so interrupt is real fiber interruption. |
+| Time | All timestamps come from `Clock` (`util.nowIso`); retention is a `Schedule`, so tests drive them with `TestClock`. |
+| Config & secrets | `Config.all` over the environment (validated ints/ports, options, defaults); the API token is `Redacted` across service boundaries. |
 | Caching | Harness detection uses `Cache` with a 5 minute TTL. |
 | Observability | `Effect.fn("Service.method")` spans with domain attributes (ticketId, runId, stepId, sessionId, harness, outcome, exitCode, prUrl…), a long-lived `AgentSession` span per process, and HTTP/SSE server spans. Exported over OTLP (`effect/observability`) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; logs go to a redacted JSON-lines file. |
 | Testing | `@effect/vitest`: `it.effect` (with `TestClock`), `it.live`, `layer(...)`; the real app `Layer` is built per test on a temp dir (`test/support.ts`); a recording tracer asserts the span tree. |
@@ -30,7 +30,7 @@ The daemon is an Effect application end to end; Hono is only the transport.
 DaemonConfig · NodeServices (ChildProcessSpawner…) · Observability
  └─ Database (better-sqlite3, WAL, migrations) · Notices (PubSub)
      └─ EventLog · Activity · CredentialStore
-         └─ Projects · Tickets · Approvals · Workspaces · Harnesses · JiraSync · Maintenance
+         └─ Projects · Tickets · Approvals · Workspaces · Harnesses · Maintenance
              └─ Sessions
                  └─ Workflows
 ```
@@ -63,23 +63,6 @@ The bridge normalizes the same features across all three:
 Adapters declare these as `HarnessCapabilities` (in `/harnesses/detect`), so the UI explains approximations instead of pretending. Requests a harness sends that AgentDesk does not serve are answered at once with an error (Claude `control_request`s other than `can_use_tool`, unknown Codex server requests) so an agent never waits on them. OpenCode events of types AgentDesk doesn't know are skipped; the typed client's own event stream is not used, because one unknown event type would end it. A Codex interrupt sent before `turn/start` has returned a turn id is held and sent as soon as the id arrives.
 
 `rate_limit` events are account-wide: the `Limits` service keeps the newest per harness (`GET /limits`, pushed as `limits` notices) and they never enter a transcript. Sessions carry `plan` (done/total/current step of the latest `plan.updated`) and `usage` (summed over `turn.completed`; input counts cached reads), loaded from the event log once and then kept current as events are recorded.
-
-## Task sources (Jira, Linear, …)
-
-Ticket sources follow the same adapter pattern as harnesses:
-
-```
-packages/task-source        TaskSourceAdapter / TaskSourceClient contract, RemoteTask, TaskSourceError, registry
-packages/jira  → jiraSource     JQL-scoped, Cloud + Data Center
-packages/linear → linearSource  team-scoped (assignee / state / label filters), GraphQL
-apps/daemon  TaskSources (registry service) + TaskSync (generic sync service)
-```
-
-An adapter only knows how to **validate its settings** (an Effect Schema), **describe its form** (`fields`, `credential`), **test** a connection and **fetch a page** of `RemoteTask`s (full, or incremental since an instant). Everything else lives once in `TaskSync`: idempotent upserts keyed by `(provider, connection, remoteId)`, the overlapping `updatedAt` watermark, out-of-scope detection on full syncs (tickets are marked `missing`, never deleted), polling with failure backoff (`FiberMap` + `Schedule`), per-connection serialization (`Semaphore`), credentials (`Redacted`, OS store), audit records and change notices. Board status stays local for every source; remote-owned title/description are read-only.
-
-Storage is generic (`source_connections` with validated JSON settings, `source_sync_state`); migration 2 moved existing Jira connections over. The API is `/sources` (descriptors for UIs) and `/sources/connections[/:id[/sync|/test]]`; `/jira/connections` remains as a deprecated alias for one release. The settings UI renders every source's form from its descriptor.
-
-**Adding a source** (e.g. GitHub Issues): create a package exporting a `TaskSourceAdapter` (settings schema, fields, `connect` → `test` + `fetchPage` mapping to `RemoteTask` and failing with `TaskSourceError`), add it to `defaultSources()` in `apps/daemon/src/services/task-sync.ts`, and optionally a display name in the renderer's `sourceLabel`. No schema, API or form changes are needed.
 
 ## Event pipeline
 
@@ -114,6 +97,5 @@ The scheduler is FIFO with a global cap (`AGENTDESK_MAX_RUNS`, default 3) and a 
 ## Data model
 
 See `packages/db/src/schema.ts`. Key separations:
-- `tickets.status` is the **local** board column. `ticket_external_links.remote_status` is the source's status (Jira, Linear, …). Neither ever writes to the other.
-- External identity (`provider, connection, remote_id`) is separate from the internal UUID.
+- `tickets.status` is the work item's state, moved by the daemon as agents start, finish a turn and are followed up.
 - `activity_events` is the immutable audit trail and survives transcript retention pruning.

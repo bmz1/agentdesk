@@ -1,5 +1,5 @@
 import type { ActivityEvent } from "@agentdesk/contracts"
-import { Bot, Check, CircleDot, GitBranch, GitPullRequest, Hand, Link2, Play, User, Workflow, X } from "lucide-react"
+import { Bot, Check, CircleDot, GitBranch, GitPullRequest, Hand, Play, User, Workflow, X } from "lucide-react"
 import { useState } from "react"
 import { cn, relativeTime } from "@/lib/utils"
 
@@ -19,7 +19,6 @@ const presentation = (e: ActivityEvent): { icon: React.ReactNode; tone: Tone } =
   if (k.startsWith("approval")) return { icon: <Hand />, tone: "neutral" }
   if (k.startsWith("pr")) return { icon: <GitPullRequest />, tone: "accent" }
   if (k.startsWith("workspace")) return { icon: <GitBranch />, tone: "neutral" }
-  if (k.startsWith("source") || k.startsWith("jira")) return { icon: <Link2 />, tone: "neutral" }
   if (k.startsWith("ticket")) return { icon: <CircleDot />, tone: "neutral" }
   return { icon: <User />, tone: "neutral" }
 }

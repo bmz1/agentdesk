@@ -2,10 +2,6 @@ import {
   UpdateHarnessSettingsBody,
   ApprovalDecisionBody,
   type BoardStatus,
-  CreateJiraConnectionBody,
-  CreateSourceConnectionBody,
-  type SourceConnection,
-  UpdateSourceConnectionBody,
   CreateProjectBody,
   CreateTicketBody,
   PromptBody,
@@ -13,8 +9,6 @@ import {
   SaveWorkflowBody,
   StartRunBody,
   StartSessionBody,
-  type TicketSource,
-  UpdateJiraConnectionBody,
   UpdateProjectBody,
   UpdateTicketBody,
   WriteFileBody
@@ -31,7 +25,6 @@ import { listTicketFiles, readTicketFile, readTicketImage, writeTicketFile } fro
 import { EventLog } from "../services/event-log"
 import { HarnessSettings } from "../services/harness-settings"
 import { Harnesses } from "../services/harnesses"
-import { TaskSync } from "../services/task-sync"
 import { Notices } from "../services/notices"
 import { Projects } from "../services/projects"
 import { Limits } from "../services/limits"
@@ -125,8 +118,6 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       Tickets.use((t) =>
         t.list({
           projectId: q.projectId || undefined,
-          unassigned: q.unassigned === "1" || undefined,
-          source: (q.source as TicketSource) || undefined,
           status: (q.status as BoardStatus) || undefined,
           q: q.q || undefined,
           pinned: q.pinned === "1" ? true : undefined,
@@ -322,108 +313,6 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
         }
         return yield* Workflows.use((w) => w.resolveApproval(approval.id, b.decision, "user", b.note))
       })
-    )
-  )
-
-  // ---- task sources (read-only sync: Jira, Linear, …) ------------------------------------
-  app.get("/sources", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => Effect.succeed(t.sources))
-    )
-  )
-  app.get("/sources/connections", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.list)
-    )
-  )
-  app.post("/sources/connections", (c) =>
-    respond(c, body(c, CreateSourceConnectionBody).pipe(Effect.flatMap((b) => TaskSync.use((t) => t.create(b)))), 201)
-  )
-  app.get("/sources/connections/:id", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.get(id(c)))
-    )
-  )
-  app.patch("/sources/connections/:id", (c) =>
-    respond(c, body(c, UpdateSourceConnectionBody).pipe(Effect.flatMap((b) => TaskSync.use((t) => t.update(id(c), b)))))
-  )
-  app.delete("/sources/connections/:id", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.remove(id(c)))
-    )
-  )
-  app.post("/sources/connections/:id/sync", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.sync(id(c), { full: c.req.query("full") === "1" }))
-    )
-  )
-  app.post("/sources/connections/:id/test", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.test(id(c)))
-    )
-  )
-
-  // ---- deprecated /jira/* aliases (one release), translated to the generic API --------------
-  const asLegacyJira = (s: SourceConnection) => {
-    const settings = s.settings as { deployment: string; baseUrl: string; principal: string; jql: string }
-    const { settings: _settings, provider: _provider, ...rest } = s
-    return { ...rest, ...settings }
-  }
-  app.get("/jira/connections", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.list.pipe(Effect.map((all) => all.filter((x) => x.provider === "jira").map(asLegacyJira))))
-    )
-  )
-  app.post("/jira/connections", (c) =>
-    respond(
-      c,
-      body(c, CreateJiraConnectionBody).pipe(
-        Effect.flatMap(({ deployment, baseUrl, principal, jql, ...rest }) =>
-          TaskSync.use((t) => t.create({ ...rest, provider: "jira", settings: { deployment, baseUrl, principal, jql } }))
-        ),
-        Effect.map(asLegacyJira)
-      ),
-      201
-    )
-  )
-  app.patch("/jira/connections/:id", (c) =>
-    respond(
-      c,
-      Effect.gen(function* () {
-        const { jql, principal, ...rest } = yield* body(c, UpdateJiraConnectionBody)
-        const sync = yield* TaskSync
-        const current = yield* sync.get(id(c))
-        const settings =
-          jql !== undefined || principal !== undefined
-            ? { ...(current.settings as object), ...(jql !== undefined && { jql }), ...(principal !== undefined && { principal }) }
-            : undefined
-        return asLegacyJira(yield* sync.update(id(c), { ...rest, ...(settings && { settings }) }))
-      })
-    )
-  )
-  app.delete("/jira/connections/:id", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.remove(id(c)))
-    )
-  )
-  app.post("/jira/connections/:id/sync", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.sync(id(c), { full: c.req.query("full") === "1" }))
-    )
-  )
-  app.post("/jira/connections/:id/test", (c) =>
-    respond(
-      c,
-      TaskSync.use((t) => t.test(id(c)))
     )
   )
 

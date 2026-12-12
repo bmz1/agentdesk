@@ -67,10 +67,9 @@ describe("saved issue filters", () => {
       attention: true,
       q: "bug"
     })
-    expect(validateIssuesSearch({ harness: "invalid", attention: "false", source: "bad/source" })).toMatchObject({
+    expect(validateIssuesSearch({ harness: "invalid", attention: "false" })).toMatchObject({
       harness: undefined,
-      attention: undefined,
-      source: undefined
+      attention: undefined
     })
   })
 })

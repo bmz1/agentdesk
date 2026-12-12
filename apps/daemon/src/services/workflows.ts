@@ -476,7 +476,7 @@ export const WorkflowsLive = (options: WorkflowsOptions = {}) =>
         const plan = yield* latestArtifact(run.id, "artifacts/plan.md")
         const review = yield* latestArtifact(run.id, "artifacts/review.md")
         const body = [
-          ticket.external ? `Ticket: [${ticket.external.displayKey}](${ticket.external.url})` : `Ticket: ${ticket.identifier}`,
+          `Ticket: ${ticket.identifier}`,
           plan?.content ? `## Plan\n\n${plan.content}` : "",
           review?.content ? `## Agent review\n\n${review.content}` : "",
           "_Opened as a draft by AgentDesk. Not merged automatically._"

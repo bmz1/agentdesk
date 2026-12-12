@@ -37,7 +37,7 @@ execSync("git add . && git commit -qm init", { cwd: repo })
 
 const daemon = spawn(process.execPath, ["--import", "tsx", "src/main.ts"], {
   cwd: daemonDir,
-  env: { ...process.env, AGENTDESK_HOME: home, AGENTDESK_PORT: "0", AGENTDESK_DISABLE_JIRA_POLLING: "1" },
+  env: { ...process.env, AGENTDESK_HOME: home, AGENTDESK_PORT: "0" },
   stdio: "inherit"
 })
 procs.push(daemon)

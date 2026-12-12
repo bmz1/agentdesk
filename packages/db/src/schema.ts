@@ -25,9 +25,9 @@ export const tickets = sqliteTable(
   "tickets",
   {
     id: text("id").primaryKey(),
-    /** Null for tickets imported from a task source and not yet assigned to a project. */
+    /** Nullable only for rows from before task sources were removed; new tickets always have one. */
     projectId: text("project_id").references(() => projects.id),
-    /** Per-project number; 0 while unassigned. */
+    /** Per-project number. */
     number: integer("number").notNull(),
     title: text("title").notNull(),
     description: text("description").notNull().default(""),
@@ -50,55 +50,6 @@ export const tickets = sqliteTable(
   },
   (t) => [index("tickets_project_idx").on(t.projectId), uniqueIndex("tickets_project_number").on(t.projectId, t.number)]
 )
-
-export const ticketExternalLinks = sqliteTable(
-  "ticket_external_links",
-  {
-    ticketId: text("ticket_id")
-      .primaryKey()
-      .references(() => tickets.id),
-    provider: text("provider").notNull(),
-    connectionId: text("connection_id").notNull(),
-    remoteId: text("remote_id").notNull(),
-    displayKey: text("display_key").notNull(),
-    url: text("url").notNull(),
-    remoteStatus: text("remote_status"),
-    remoteAssignee: text("remote_assignee"),
-    remoteUpdatedAt: text("remote_updated_at"),
-    remoteState: text("remote_state").notNull().default("active"),
-    lastSeenAt: ts("last_seen_at").notNull(),
-    raw: json<unknown>("raw")
-  },
-  (t) => [uniqueIndex("ext_provider_remote").on(t.provider, t.connectionId, t.remoteId)]
-)
-
-/**
- * One configured task source (Jira site + JQL, Linear team, …). Connections are global:
- * imported tickets have no project until someone assigns them. Secrets live in the OS credential store.
- */
-export const sourceConnections = sqliteTable("source_connections", {
-  id: text("id").primaryKey(),
-  provider: text("provider").notNull(),
-  name: text("name").notNull(),
-  /** Provider settings, validated by the adapter's schema. Never contains secrets. */
-  settings: json<unknown>("settings").notNull(),
-  credentialRef: text("credential_ref").notNull(),
-  pollIntervalSec: integer("poll_interval_sec").notNull(),
-  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-  createdAt: ts("created_at").notNull()
-})
-
-export const sourceSyncState = sqliteTable("source_sync_state", {
-  connectionId: text("connection_id")
-    .primaryKey()
-    .references(() => sourceConnections.id),
-  lastSyncAt: text("last_sync_at"),
-  lastFullSyncAt: text("last_full_sync_at"),
-  /** Highest remote `updated` timestamp observed; used for incremental fetches. */
-  highWatermark: text("high_watermark"),
-  lastError: text("last_error"),
-  consecutiveFailures: integer("consecutive_failures").notNull().default(0)
-})
 
 export const workflowDefinitions = sqliteTable(
   "workflow_definitions",

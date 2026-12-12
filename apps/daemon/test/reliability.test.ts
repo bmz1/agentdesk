@@ -15,7 +15,7 @@ afterEach(async () => {
 /** Run the real daemon entrypoint as a separate OS process. */
 const spawnDaemon = async (home: string) => {
   const child = spawn(process.execPath, ["--import", "tsx", join(__dirname, "../src/main.ts")], {
-    env: { ...process.env, AGENTDESK_HOME: home, AGENTDESK_PORT: "0", AGENTDESK_DISABLE_JIRA_POLLING: "1", AGENTDESK_TOKEN: "crash-token" },
+    env: { ...process.env, AGENTDESK_HOME: home, AGENTDESK_PORT: "0", AGENTDESK_TOKEN: "crash-token" },
     cwd: join(__dirname, ".."),
     stdio: ["ignore", "pipe", "pipe"]
   })
