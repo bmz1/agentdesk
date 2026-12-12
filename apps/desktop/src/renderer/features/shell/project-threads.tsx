@@ -66,8 +66,8 @@ export const ProjectThreads = ({ threads }: { threads: ReadonlyArray<Thread> }) 
             params={{ ticketId: ticket.id }}
             search={{ tab: "agent", session: session.id }}
             className={cn(
-              "group flex h-7 items-center gap-2 rounded-md pr-1 pl-5 text-[12.5px] text-fg-muted hover:bg-bg-muted hover:text-fg",
-              active && "bg-bg-muted text-fg"
+              "group flex h-7 items-center gap-2 rounded-lg pr-1 pl-6 text-[12.5px] text-fg-muted hover:bg-fg/[0.05] hover:text-fg",
+              active && "bg-fg/[0.07] text-fg"
             )}
             title={`${ticket.identifier} · ${ticket.title}${session.statusDetail ? `\n${session.statusDetail}` : ""}`}
             data-testid="sidebar-thread"

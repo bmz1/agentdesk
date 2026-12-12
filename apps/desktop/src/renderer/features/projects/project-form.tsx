@@ -53,6 +53,7 @@ export const ProjectForm = ({ project, onDone }: { project?: Project; onDone?: (
   const defaults = useQuery(q.harnessSettings())
   const [name, setName] = useState(project?.name ?? "")
   const [key, setKey] = useState(project?.key ?? "")
+  const [brief, setBrief] = useState(project?.brief ?? "")
   const [repoPath, setRepoPath] = useState(project?.repoPath ?? "")
   const [defaultBranch, setDefaultBranch] = useState(project?.defaultBranch ?? "")
   const [harness, setHarness] = useState<HarnessId | "">(project?.defaultHarness ?? "")
@@ -67,6 +68,7 @@ export const ProjectForm = ({ project, onDone }: { project?: Project; onDone?: (
       project
         ? api.updateProject(project.id, {
             name,
+            brief,
             repoPath,
             defaultBranch: defaultBranch || undefined,
             defaultHarness: harness || undefined,
@@ -78,6 +80,7 @@ export const ProjectForm = ({ project, onDone }: { project?: Project; onDone?: (
           })
         : api.createProject({
             name,
+            brief,
             key: key || undefined,
             repoPath,
             defaultBranch: defaultBranch || undefined,
@@ -117,6 +120,15 @@ export const ProjectForm = ({ project, onDone }: { project?: Project; onDone?: (
           <Input value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} placeholder="auto" disabled={!!project} />
         </Field>
       </div>
+      <Field label="Goal" hint="What this project works toward. Every agent in the project sees it.">
+        <Textarea
+          value={brief}
+          onChange={(e) => setBrief(e.target.value)}
+          placeholder="Ship one-click checkout for returning customers"
+          rows={2}
+          data-testid="project-brief"
+        />
+      </Field>
       <Field label="Repository path" hint="Agents never write here directly; each run gets its own git worktree.">
         <div className="flex gap-2">
           <Input

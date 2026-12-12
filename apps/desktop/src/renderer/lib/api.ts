@@ -4,7 +4,6 @@ import type {
   Approval,
   ApprovalDecision,
   Artifact,
-  CreateSourceConnectionBody,
   CreateProjectBody,
   CreateTicketBody,
   DaemonInfo,
@@ -20,12 +19,9 @@ import type {
   UpdateHarnessSettingsBody,
   ImageRef,
   Project,
+  ProjectMemory,
   StoredAgentEvent,
   Ticket,
-  SourceConnection,
-  SourceDescriptor,
-  SyncResult,
-  UpdateSourceConnectionBody,
   UpdateProjectBody,
   UpdateTicketBody,
   WorkflowDefinitionSummary,
@@ -118,9 +114,6 @@ const qs = (params: Record<string, string | number | boolean | undefined | null>
 
 export interface TicketQuery {
   projectId?: string
-  /** Only tickets imported from a task source and not assigned to a project yet. */
-  unassigned?: boolean
-  source?: string
   status?: string
   q?: string
   pinned?: boolean
@@ -140,11 +133,13 @@ export const api = {
   createProject: (b: CreateProjectBody) => request<Project>("POST", "/projects", b),
   updateProject: (id: string, b: UpdateProjectBody) => request<Project>("PATCH", `/projects/${id}`, b),
   deleteProject: (id: string) => request<void>("DELETE", `/projects/${id}`),
+  memory: (projectId: string) => request<ProjectMemory>("GET", `/projects/${projectId}/memory`),
+  saveMemory: (projectId: string, content: string) => request<ProjectMemory>("PUT", `/projects/${projectId}/memory`, { content }),
 
   tickets: (q: TicketQuery = {}) =>
     request<ReadonlyArray<Ticket>>(
       "GET",
-      `/tickets${qs({ ...q, unassigned: q.unassigned ? 1 : undefined, pinned: q.pinned ? 1 : undefined, tracked: q.tracked === undefined ? undefined : q.tracked ? 1 : 0 })}`
+      `/tickets${qs({ ...q, pinned: q.pinned ? 1 : undefined, tracked: q.tracked === undefined ? undefined : q.tracked ? 1 : 0 })}`
     ),
   ticket: (id: string) => request<Ticket>("GET", `/tickets/${id}`),
   createTicket: (b: CreateTicketBody) => request<Ticket>("POST", "/tickets", b),
@@ -206,15 +201,5 @@ export const api = {
   workflows: () => request<ReadonlyArray<WorkflowDefinitionSummary>>("GET", "/workflows"),
   workflow: (id: string) => request<WorkflowDefinitionSummary & { versions: ReadonlyArray<number> }>("GET", `/workflows/${id}`),
   saveWorkflow: (yaml: string) => request<WorkflowDefinitionSummary>("POST", "/workflows", { yaml }),
-  validateWorkflow: (yaml: string) => request<{ ok: boolean; errors: ReadonlyArray<string> }>("POST", "/workflows/validate", { yaml }),
-
-  sources: () => request<ReadonlyArray<SourceDescriptor>>("GET", "/sources"),
-  sourceConnections: () => request<ReadonlyArray<SourceConnection>>("GET", "/sources/connections"),
-  createSourceConnection: (b: CreateSourceConnectionBody) => request<SourceConnection>("POST", "/sources/connections", b),
-  updateSourceConnection: (id: string, b: UpdateSourceConnectionBody) =>
-    request<SourceConnection>("PATCH", `/sources/connections/${id}`, b),
-  deleteSourceConnection: (id: string) => request<void>("DELETE", `/sources/connections/${id}`),
-  syncSource: (id: string, full = false) =>
-    request<SyncResult>("POST", `/sources/connections/${id}/sync${qs({ full: full ? 1 : undefined })}`),
-  testSource: (id: string) => request<{ ok: boolean; message: string }>("POST", `/sources/connections/${id}/test`)
+  validateWorkflow: (yaml: string) => request<{ ok: boolean; errors: ReadonlyArray<string> }>("POST", "/workflows/validate", { yaml })
 }

@@ -32,6 +32,7 @@ import { Limits } from "./limits"
 import { HarnessSettings } from "./harness-settings"
 import { Harnesses } from "./harnesses"
 import { Notices } from "./notices"
+import { Memory } from "./memory"
 import { Projects } from "./projects"
 import { Tickets } from "./tickets"
 import { pendingSetup, Workspaces } from "./workspaces"
@@ -202,8 +203,11 @@ export const projectPolicy = (
   defaults?: HarnessDefaults,
   effort?: string | null,
   /** The ticket's permission mode; null or omitted follows the project. */
-  ticketPermissionMode?: PermissionMode | null
+  ticketPermissionMode?: PermissionMode | null,
+  /** The project's goal and memory (see `projectInstructions`), appended after the harness instructions. */
+  projectContext?: string
 ) => {
+  const instructions = [defaults?.instructions, projectContext].filter(Boolean).join("\n\n")
   const permissionMode = effectivePermissionMode(project, defaults, ticketPermissionMode)
   return permissionMode === "unrestricted" && !sandboxPrefix?.length
     ? Effect.fail(unrestrictedWithoutSandbox())
@@ -211,7 +215,7 @@ export const projectPolicy = (
         permissionMode,
         ...((model ?? defaults?.model) && { model: (model ?? defaults?.model)! }),
         ...(effort && { effort }),
-        ...(defaults?.instructions && { appendSystemPrompt: defaults.instructions }),
+        ...(instructions && { appendSystemPrompt: instructions }),
         ...(permissionMode === "unrestricted" && { sandboxPrefix })
       })
 }
@@ -229,10 +233,10 @@ export const ticketEffort = (ticket: Ticket, project: Project, harness: HarnessI
 
 export const buildTicketPrompt = (ticket: Ticket, extra?: string, inWorktree = true) =>
   [
-    `You are working on ticket ${ticket.identifier}: ${ticket.title}`,
+    `You are working on job ${ticket.identifier}: ${ticket.title}`,
     ticket.description ? `\n## Description\n${ticket.description}` : "",
-    ticket.acceptanceCriteria ? `\n## Acceptance criteria\n${ticket.acceptanceCriteria}` : "",
-    inWorktree ? "\nYou are running inside a dedicated git worktree for this ticket. Keep changes focused on the ticket." : "",
+    ticket.acceptanceCriteria ? `\n## Definition of done\n${ticket.acceptanceCriteria}` : "",
+    inWorktree ? "\nYou are running inside a dedicated git worktree for this job. Keep changes focused on the job." : "",
     extra ? `\n## Instructions\n${extra}` : ""
   ]
     .filter(Boolean)
@@ -271,6 +275,7 @@ export const SessionsLive = Layer.effect(
     const tickets = yield* Tickets
     const projects = yield* Projects
     const workspaces = yield* Workspaces
+    const memory = yield* Memory
     const config = yield* DaemonConfig
     const layerScope = yield* Effect.scope
     // All session processes and consumer fibers live in this child scope. The shutdown finalizer
@@ -496,6 +501,11 @@ export const SessionsLive = Layer.effect(
             yield* Effect.gen(function* () {
               // Ad-hoc work that produced changes is ready for review; workflows manage their own status.
               if (!runId && (raw.status ?? "success") === "success") yield* readyForReview(sessionId, ticketId)
+              // An agent that wrote a memory proposal this turn gets it in front of the user.
+              yield* getRow(sessionId).pipe(
+                Effect.flatMap((row) => memory.collectProposal({ sessionId, ticketId, cwd: row.cwd })),
+                Effect.catch((e) => Effect.logWarning("memory proposal not collected", e))
+              )
               yield* record(sessionId, raw)
               yield* setState(sessionId, "idle")
             }).pipe(Semaphore.withPermit(turnLock(sessionId)))
@@ -710,7 +720,8 @@ export const SessionsLive = Layer.effect(
         ticketModel(ticket, project, harness),
         (yield* defaults.get).harnesses[harness],
         ticketEffort(ticket, project, harness),
-        ticket.permissionMode
+        ticket.permissionMode,
+        yield* memory.instructionsFor(project)
       )
       // Every agent works in its own worktree, never in the project's main checkout.
       const ws = yield* workspaces.forTicket({
@@ -858,7 +869,8 @@ export const SessionsLive = Layer.effect(
         ticketModel(ticket, project, harness),
         (yield* defaults.get).harnesses[harness],
         ticketEffort(ticket, project, harness),
-        ticket.permissionMode
+        ticket.permissionMode,
+        yield* memory.instructionsFor(project)
       )
       // An explicit switch wins over the ticket's settings (it may be for another harness than the ticket's);
       // "default" is already reflected in basePolicy (the ticket's value was cleared).

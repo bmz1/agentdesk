@@ -76,14 +76,22 @@ describe("harness launch defaults", () => {
     const t = await api.post("/tickets", { projectId: p.id, title: "Defaults [noop]" })
     const s = await api.post(`/tickets/${t.id}/sessions`)
     await waitFor(async () => (await api.get(`/sessions/${s.id}`)).state === "idle" || undefined)
-    expect(policies[0]).toMatchObject({ model: "default-model", permissionMode: "accept_edits", appendSystemPrompt: "Use tests." })
+    expect(policies[0]).toMatchObject({
+      model: "default-model",
+      permissionMode: "accept_edits",
+      appendSystemPrompt: expect.stringMatching(/^Use tests\.\n\n# Project: /)
+    })
     await api.post(`/sessions/${s.id}/stop`)
     await waitFor(async () => (await api.get(`/sessions/${s.id}`)).state === "closed" || undefined)
     await api.patch(`/tickets/${t.id}`, { model: "ticket-model" })
     await api.patch(`/projects/${p.id}`, { permissionMode: "plan" })
     await api.post(`/sessions/${s.id}/prompt`, { text: "Continue [noop]" })
     await waitFor(async () => (await api.get(`/sessions/${s.id}`)).state === "idle" || undefined)
-    expect(policies[1]).toMatchObject({ model: "ticket-model", permissionMode: "plan", appendSystemPrompt: "Use tests." })
+    expect(policies[1]).toMatchObject({
+      model: "ticket-model",
+      permissionMode: "plan",
+      appendSystemPrompt: expect.stringMatching(/^Use tests\.\n\n# Project: /)
+    })
     await api.post(`/sessions/${s.id}/stop`)
     await waitFor(async () => (await api.get(`/sessions/${s.id}`)).state === "closed" || undefined)
     await api.patch(`/projects/${p.id}`, { inheritHarnessPermissions: true })
@@ -92,6 +100,10 @@ describe("harness launch defaults", () => {
     })
     const run = await api.post(`/tickets/${t.id}/start-run`, { workflowId: "defaults-test" })
     await waitFor(async () => (await api.get(`/runs/${run.id}`)).status === "completed" || undefined)
-    expect(policies[2]).toMatchObject({ model: "ticket-model", permissionMode: "accept_edits", appendSystemPrompt: "Use tests." })
+    expect(policies[2]).toMatchObject({
+      model: "ticket-model",
+      permissionMode: "accept_edits",
+      appendSystemPrompt: expect.stringMatching(/^Use tests\.\n\n# Project: /)
+    })
   })
 })

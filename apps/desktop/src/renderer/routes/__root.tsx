@@ -34,9 +34,10 @@ function RootLayout() {
   }, [location.href, location.pathname, setLastRoute])
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full bg-canvas">
       <Sidebar />
-      <main className="flex min-w-0 flex-1 flex-col">
+      {/* One raised panel on the canvas, like a sheet of paper on a desk. */}
+      <main className="my-1.5 mr-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border bg-bg shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_32px_-12px_rgb(0_0_0/0.12)]">
         <DaemonOfflineBanner />
         <div className="min-h-0 flex-1">
           <Outlet />

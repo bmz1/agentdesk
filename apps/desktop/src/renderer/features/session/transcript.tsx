@@ -375,11 +375,11 @@ const PendingApproval = ({ item, onDecide, deciding }: { item: Item<"approval">;
         className="w-full rounded-2xl border border-warning/40 bg-bg-elevated p-4 text-sm shadow-lg ring-1 ring-foreground/5"
         data-testid="approval-card"
       >
-        <div className="flex items-start gap-3">
+        <div className="flex flex-wrap items-start gap-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 text-warning">
             <Hand className="size-4" />
           </div>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-48 flex-1">
             <div className="font-medium">
               Allow <span className="font-mono text-[13px]">{item.toolName}</span>?
             </div>
@@ -387,7 +387,7 @@ const PendingApproval = ({ item, onDecide, deciding }: { item: Item<"approval">;
               {item.summary}
             </div>
           </div>
-          <div className="flex shrink-0 gap-2">
+          <div className="ml-auto flex shrink-0 gap-2">
             <Button
               variant="outline"
               disabled={deciding}

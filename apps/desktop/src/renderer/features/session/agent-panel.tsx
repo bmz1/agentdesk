@@ -7,7 +7,6 @@ import { Button } from "@/components/ui/button"
 import { Select, Textarea } from "@/components/ui/input"
 import { EmptyState, Spinner, Tooltip } from "@/components/ui/misc"
 import { api } from "@/lib/api"
-import { NeedsProject } from "../ticket/assign-project"
 import { q, qk } from "@/lib/queries"
 import { useUi } from "@/lib/store"
 import { relativeTime } from "@/lib/utils"
@@ -255,8 +254,7 @@ const SessionView = ({ session, ticket }: { session: AgentSession; ticket: Ticke
   )
 }
 
-export const StartSession = (props: { ticket: Ticket; onStarted: (s: AgentSession) => void }) =>
-  props.ticket.projectId ? <StartSessionForm {...props} /> : <NeedsProject ticket={props.ticket} />
+export const StartSession = (props: { ticket: Ticket; onStarted: (s: AgentSession) => void }) => <StartSessionForm {...props} />
 
 const StartSessionForm = ({ ticket, onStarted }: { ticket: Ticket; onStarted: (s: AgentSession) => void }) => {
   const harnesses = useQuery(q.harnesses())
@@ -276,7 +274,7 @@ const StartSessionForm = ({ ticket, onStarted }: { ticket: Ticket; onStarted: (s
   })
   return (
     <div className="mx-auto w-full max-w-xl p-6">
-      <EmptyState icon={<Bot />} title="Start an agent on this ticket">
+      <EmptyState icon={<Bot />} title="Start an agent">
         The agent runs in a dedicated git worktree, owned by the AgentDesk daemon. You can close this view; it keeps working.
       </EmptyState>
       <div className="space-y-3">
@@ -296,7 +294,7 @@ const StartSessionForm = ({ ticket, onStarted }: { ticket: Ticket; onStarted: (s
           rows={4}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Optional instructions. The ticket title, description and acceptance criteria are included automatically."
+          placeholder="Optional instructions. The title, description and definition of done are included automatically."
           data-testid="start-prompt"
         />
         {start.error && <p className="text-xs text-danger">{(start.error as Error).message}</p>}

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest"
 import { agentGroup, isSessionUnread, SESSION_LABELS, ticketSession } from "../src/renderer/lib/agent-state"
 import { reviewPrompt } from "../src/renderer/lib/review"
 import type { ReviewComment } from "../src/renderer/lib/store"
-import { validateIssuesSearch } from "../src/renderer/features/board/issues-view"
 
 const session = (id: string, state: AgentSession["state"], createdAt = "2026-11-17T12:00:00Z") =>
   ({ id, ticketId: "t", state, createdAt, lastEventId: 25 }) as AgentSession
@@ -56,21 +55,5 @@ describe("review feedback", () => {
     expect(prompt).toContain("Handle this case")
     expect(prompt).not.toContain("Already fixed")
     expect(reviewPrompt([{ ...comment, sentAt: "yesterday" }])).toContain("Handle this case")
-  })
-})
-
-describe("saved issue filters", () => {
-  it("validates restored and linked filters, including boolean URL values", () => {
-    expect(validateIssuesSearch({ view: "list", harness: "codex", attention: "true", q: "bug" })).toMatchObject({
-      view: "list",
-      harness: "codex",
-      attention: true,
-      q: "bug"
-    })
-    expect(validateIssuesSearch({ harness: "invalid", attention: "false", source: "bad/source" })).toMatchObject({
-      harness: undefined,
-      attention: undefined,
-      source: undefined
-    })
   })
 })

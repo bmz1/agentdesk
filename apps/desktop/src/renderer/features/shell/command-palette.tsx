@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { Command } from "cmdk"
-import { BellRing, Bot, FolderGit2, Inbox, LayoutGrid, MessageSquarePlus, PanelLeft, Plus, Settings, Workflow } from "lucide-react"
+import { BellRing, Bot, FolderGit2, Inbox, ListChecks, MessageSquarePlus, PanelLeft, Plus, Settings, Workflow } from "lucide-react"
 import { Dialog as D } from "radix-ui"
 import { useState } from "react"
 import { StatusIcon } from "@/components/status"
@@ -37,7 +37,7 @@ export const CommandPalette = () => {
             <Command.Input
               value={search}
               onValueChange={setSearch}
-              placeholder="Search tickets or type a command…"
+              placeholder="Search jobs and sessions or type a command…"
               className="h-11 border-b bg-transparent px-4 text-sm outline-none placeholder:text-fg-subtle"
             />
             <Command.List className="max-h-[400px] overflow-y-auto p-1.5 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:text-fg-subtle">
@@ -45,10 +45,10 @@ export const CommandPalette = () => {
               {!search && (
                 <Command.Group heading="Actions">
                   <Item onSelect={() => go(() => openCreate(undefined, "thread"))} icon={<MessageSquarePlus />} shortcut="newThread">
-                    New thread
+                    New session
                   </Item>
                   <Item onSelect={() => go(() => openCreate())} icon={<Plus />} shortcut="newTicket">
-                    Create local ticket
+                    New job
                   </Item>
                   <Item onSelect={() => go(() => void jump())} icon={<BellRing />} shortcut="nextAttention">
                     Next agent that needs you
@@ -56,11 +56,11 @@ export const CommandPalette = () => {
                   <Item onSelect={() => go(() => navigate({ to: "/inbox" }))} icon={<Inbox />} shortcut="goInbox">
                     Go to Inbox
                   </Item>
-                  <Item onSelect={() => go(() => navigate({ to: "/issues" }))} icon={<LayoutGrid />} shortcut="goIssues">
-                    Go to All issues
+                  <Item onSelect={() => go(() => navigate({ to: "/jobs" }))} icon={<ListChecks />} shortcut="goJobs">
+                    Go to Jobs
                   </Item>
                   <Item onSelect={() => go(() => navigate({ to: "/agents" }))} icon={<Bot />} shortcut="goAgents">
-                    Go to My agents' work
+                    Go to Agents
                   </Item>
                   <Item onSelect={() => go(() => navigate({ to: "/workflows" }))} icon={<Workflow />} shortcut="goWorkflows">
                     Go to Workflows
@@ -77,7 +77,7 @@ export const CommandPalette = () => {
                 </Command.Group>
               )}
               {(tickets.data?.length ?? 0) > 0 && (
-                <Command.Group heading="Tickets">
+                <Command.Group heading="Jobs and sessions">
                   {tickets.data!.slice(0, 30).map((t) => (
                     <Item
                       key={t.id}

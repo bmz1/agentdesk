@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
 import type { Diff, GitProvider } from "@agentdesk/contracts"
 import { runCommand } from "@agentdesk/harness-core"
 import { Effect, Schema } from "effect"
@@ -61,6 +62,19 @@ export const worktreeAdd = (repo: string, path: string, branch: string, base: st
   Effect.gen(function* () {
     const exists = yield* branchExists(repo, branch)
     yield* git(repo, exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, base])
+  })
+
+/**
+ * Keep a path out of `git status` and commits in every worktree of the repository
+ * (`info/exclude` lives in the common git dir). Idempotent.
+ */
+export const ensureExcluded = (cwd: string, pattern: string) =>
+  Effect.gen(function* () {
+    const file = resolve(cwd, yield* trimmed(cwd, ["rev-parse", "--git-path", "info/exclude"]))
+    const current = existsSync(file) ? readFileSync(file, "utf8") : ""
+    if (current.split(/\r?\n/).includes(pattern)) return
+    mkdirSync(dirname(file), { recursive: true })
+    appendFileSync(file, `${current && !current.endsWith("\n") ? "\n" : ""}${pattern}\n`)
   })
 
 export const worktreeRemove = (repo: string, path: string, force = false) =>

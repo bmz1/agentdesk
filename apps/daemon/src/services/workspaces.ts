@@ -13,6 +13,9 @@ import { newId, nowIso, shortId } from "../util"
 import { Activity } from "./activity"
 import { Database } from "./database"
 
+/** Per-worktree scratch space for AgentDesk files (memory proposals); git-excluded. */
+export const AGENT_DIR = ".agentdesk"
+
 type Row = typeof workspaces.$inferSelect
 const toWorkspace = (r: Row): Workspace => ({
   id: r.id,
@@ -190,8 +193,10 @@ export const WorkspacesLive = Layer.effect(
 
     const forTicket = Effect.fn("Workspaces.forTicket")(function* (input: AllocateInput) {
       const existing = yield* latestRow(input.ticketId)
-      if (existing && !existing.lockedBy && existsSync(existing.path)) return toWorkspace(existing)
-      return yield* allocate(input)
+      const ws = existing && !existing.lockedBy && existsSync(existing.path) ? toWorkspace(existing) : yield* allocate(input)
+      // Agents leave memory proposals in .agentdesk/; they must never show up as changes or get committed.
+      yield* withProcesses(Git.ensureExcluded(ws.path, `/${AGENT_DIR}/`))
+      return ws
     })
 
     const lock = (id: string, holder: string) =>

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import type { CreateProjectBody, Project, Ticket, UpdateProjectBody } from "@agentdesk/contracts"
-import { projects, tickets } from "@agentdesk/db"
+import { projectMemory, projects, tickets } from "@agentdesk/db"
 import * as Git from "@agentdesk/git"
 import { asc, count, eq } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
@@ -28,6 +28,8 @@ export const toProject = (r: ProjectRow): Project => ({
   inheritHarnessPermissions: r.inheritHarnessPermissions,
   testCommand: r.testCommand,
   setupCommand: r.setupCommand,
+  brief: r.brief,
+  status: r.status as Project["status"],
   createdAt: r.createdAt,
   updatedAt: r.updatedAt
 })
@@ -35,7 +37,7 @@ export const toProject = (r: ProjectRow): Project => ({
 export interface ProjectsShape {
   readonly list: Effect.Effect<ReadonlyArray<Project>, DbError>
   readonly get: (id: string) => Effect.Effect<Project, NotFound | DbError>
-  /** The ticket's project; tickets imported from a task source must be assigned to one first. */
+  /** The ticket's project. */
   readonly forTicket: (ticket: Pick<Ticket, "projectId" | "identifier">) => Effect.Effect<Project, NotFound | BadRequest | DbError>
   readonly create: (body: CreateProjectBody) => Effect.Effect<Project, BadRequest | Conflict | DbError>
   readonly update: (id: string, body: UpdateProjectBody) => Effect.Effect<Project, NotFound | BadRequest | DbError>
@@ -102,6 +104,8 @@ export const ProjectsLive = Layer.effect(
         inheritHarnessPermissions: body.inheritHarnessPermissions ?? body.permissionMode === undefined,
         testCommand: body.testCommand ?? null,
         setupCommand: body.setupCommand?.trim() || null,
+        brief: body.brief?.trim() ?? "",
+        status: "active",
         ticketCounter: 0,
         createdAt: now,
         updatedAt: now
@@ -131,6 +135,8 @@ export const ProjectsLive = Layer.effect(
             ...(body.inheritHarnessPermissions !== undefined && { inheritHarnessPermissions: body.inheritHarnessPermissions }),
             ...(body.testCommand !== undefined && { testCommand: body.testCommand }),
             ...(body.setupCommand !== undefined && { setupCommand: body.setupCommand?.trim() || null }),
+            ...(body.brief !== undefined && { brief: body.brief.trim() }),
+            ...(body.status !== undefined && { status: body.status }),
             updatedAt
           })
           .where(eq(projects.id, id))
@@ -144,7 +150,10 @@ export const ProjectsLive = Layer.effect(
       yield* get(id)
       const n = yield* use((db) => db.select({ n: count() }).from(tickets).where(eq(tickets.projectId, id)).get()?.n ?? 0)
       if (n > 0) return yield* new Conflict({ message: "Project still has tickets; move or delete them first" })
-      yield* use((db) => db.delete(projects).where(eq(projects.id, id)).run())
+      yield* use((db) => {
+        db.delete(projectMemory).where(eq(projectMemory.projectId, id)).run()
+        db.delete(projects).where(eq(projects.id, id)).run()
+      })
       yield* notices.publish({ topic: "projects" })
     })
 

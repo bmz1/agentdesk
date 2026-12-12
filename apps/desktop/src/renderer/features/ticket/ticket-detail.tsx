@@ -12,13 +12,12 @@ import {
   GitBranchPlus,
   History,
   Info,
-  KanbanSquare,
+  ListChecks,
   MessagesSquare,
-  Pin,
-  PinOff,
   Columns2
 } from "lucide-react"
-import { BOARD_COLUMNS, RunStatusBadge, SourceBadge } from "@/components/status"
+import { RunStatusBadge } from "@/components/status"
+import { SETTABLE_STATES } from "@/lib/job-state"
 import { Button } from "@/components/ui/button"
 import { Select } from "@/components/ui/input"
 import { EmptyState, Spinner, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc"
@@ -64,7 +63,7 @@ export const TicketDetail = ({
     },
     onError: (e, _b, ctx) => {
       if (ctx?.prev) qc.setQueryData(qk.ticket(ticketId), ctx.prev)
-      toast.error("Couldn't update ticket", { description: e.message })
+      toast.error("Couldn't update", { description: e.message })
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["tickets"] })
   })
@@ -76,18 +75,22 @@ export const TicketDetail = ({
       </div>
     )
   }
-  if (!ticket.data) return <EmptyState title="Ticket not found" />
+  if (!ticket.data) return <EmptyState title="Not found" />
   const t = ticket.data
   const split = !!layout?.split
 
   return (
     <div className="flex h-full min-w-0 flex-col">
       <header className="flex items-center gap-2 border-b px-4 py-2">
-        <Link to={t.tracked ? "/issues" : "/agents"} className="rounded p-1 text-fg-muted hover:bg-bg-muted">
+        <Link
+          to="/projects/$projectId"
+          params={{ projectId: t.projectId }}
+          className="rounded p-1 text-fg-muted hover:bg-bg-muted"
+          aria-label="Back to project"
+        >
           <ChevronLeft className="size-4" />
         </Link>
         <span className="font-mono text-xs text-fg-muted">{t.identifier}</span>
-        <SourceBadge ticket={t} />
         {t.latestRun && <RunStatusBadge status={t.latestRun.status} />}
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" data-testid="ticket-heading">
           {t.title}
@@ -109,11 +112,12 @@ export const TicketDetail = ({
           <Select
             value={t.status}
             onChange={(e) => update.mutate({ status: e.target.value as BoardStatus })}
-            title="Local board status (never written back to the source)"
+            title="Job state. AgentDesk moves it as agents start and finish; set it yourself any time."
+            aria-label="Job state"
             data-testid="ticket-status"
           >
-            {BOARD_COLUMNS.map((c) => (
-              <option key={c.id} value={c.id}>
+            {SETTABLE_STATES.map((c) => (
+              <option key={c.status} value={c.status}>
                 {c.label}
               </option>
             ))}
@@ -122,29 +126,21 @@ export const TicketDetail = ({
           <>
             <span
               className="inline-flex items-center gap-1 rounded bg-bg-muted px-1.5 py-0.5 text-[11px] text-fg-muted"
-              title="Threads stay off the board"
+              title="A one-off conversation, not tracked as a job"
             >
-              <MessagesSquare className="size-3" /> Thread
+              <MessagesSquare className="size-3" /> Session
             </span>
             <Button
               size="sm"
               variant="ghost"
               onClick={() => update.mutate({ tracked: true })}
-              title="Put this thread on the board as a ticket"
+              title="Track this session as a job, with its state followed until it's done"
               data-testid="track-thread"
             >
-              <KanbanSquare /> Track on board
+              <ListChecks /> Make it a job
             </Button>
           </>
         )}
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => update.mutate({ pinned: !t.pinned })}
-          title={t.pinned ? "Unpin" : "Pin to My issues"}
-        >
-          {t.pinned ? <PinOff /> : <Pin />}
-        </Button>
       </header>
       <Tabs value={tab} onValueChange={(v) => onTab(v as TicketTab)} className="flex min-h-0 flex-1 flex-col">
         <TabsList>

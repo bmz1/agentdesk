@@ -111,7 +111,7 @@ export const Composer = ({
       <InputGroup
         className={cn(
           // No focus ring or border change when the input is clicked; the caret is enough.
-          "rounded-2xl border-border bg-bg-elevated has-[[data-slot=input-group-control]:focus-visible]:border-border has-[[data-slot=input-group-control]:focus-visible]:ring-0",
+          "rounded-2xl border-border bg-bg-elevated shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_24px_-8px_rgb(0_0_0/0.10)] has-[[data-slot=input-group-control]:focus-visible]:border-border has-[[data-slot=input-group-control]:focus-visible]:ring-0",
           dragging && "border-primary ring-3 ring-ring/30"
         )}
       >
@@ -199,7 +199,8 @@ export const Composer = ({
             <InputGroupButton
               type="submit"
               size="icon-sm"
-              variant="default"
+              variant="accent"
+              className="rounded-full"
               aria-label="Send message"
               disabled={!canSend}
               data-testid="composer-send"

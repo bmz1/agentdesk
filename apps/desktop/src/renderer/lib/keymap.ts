@@ -7,12 +7,12 @@ import { useEffect, useEffectEvent } from "react"
  */
 export const SHORTCUTS = {
   palette: { keys: "mod+k", label: "Command palette" },
-  newThread: { keys: "mod+n", label: "New thread" },
-  newTicket: { keys: "c", label: "Create local ticket" },
+  newThread: { keys: "mod+n", label: "New session" },
+  newTicket: { keys: "c", label: "New job" },
   nextAttention: { keys: "mod+j", label: "Next agent that needs you" },
   goInbox: { keys: "mod+1", label: "Go to Inbox" },
-  goIssues: { keys: "mod+2", label: "Go to All issues" },
-  goAgents: { keys: "mod+3", label: "Go to My agents' work" },
+  goJobs: { keys: "mod+2", label: "Go to Jobs" },
+  goAgents: { keys: "mod+3", label: "Go to Agents" },
   goWorkflows: { keys: "mod+4", label: "Go to Workflows" },
   goProjects: { keys: "mod+5", label: "Go to Projects" },
   goSettings: { keys: "mod+,", label: "Go to Settings" },

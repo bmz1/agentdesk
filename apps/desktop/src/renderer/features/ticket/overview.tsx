@@ -1,11 +1,10 @@
-import type { HarnessId, HarnessModel, Priority, Ticket } from "@agentdesk/contracts"
+import type { HarnessId, HarnessModel, Ticket } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
 import {
   ArrowRight,
   Bot,
   Copy,
-  ExternalLink,
   FileDiff,
   FolderGit2,
   FolderSearch,
@@ -19,18 +18,16 @@ import {
   X
 } from "lucide-react"
 import { useState } from "react"
-import { HARNESS_LABELS, PRIORITIES, PriorityIcon, RunStatusBadge, SessionStateBadge, sourceLabel } from "@/components/status"
-import { Badge } from "@/components/ui/badge"
+import { HARNESS_LABELS, RunStatusBadge, SessionStateBadge } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Input, Select } from "@/components/ui/input"
 import { Tooltip } from "@/components/ui/misc"
 import { api } from "@/lib/api"
-import { bridge, openExternal } from "@/lib/connection"
+import { bridge } from "@/lib/connection"
 import { q } from "@/lib/queries"
 import { useDraft } from "@/lib/use-draft"
 import { cn, relativeTime } from "@/lib/utils"
-import { AssignProject, NeedsProject } from "./assign-project"
-import { IssueMarkdown } from "./issue-markdown"
+import { AssignProject } from "./assign-project"
 import { ActivityTimeline } from "./activity-timeline"
 import { effortsFor } from "../session/model-picker"
 import type { TicketTab } from "./ticket-detail"
@@ -46,7 +43,6 @@ export const Overview = ({
   onUpdate: (b: UpdateBody) => void
   onTab: (t: TicketTab) => void
 }) => {
-  const editable = ticket.source === "local"
   const activity = useQuery(q.ticketActivity(ticket.id))
 
   return (
@@ -54,40 +50,27 @@ export const Overview = ({
       <div className="min-w-0 flex-1 px-10 py-8">
         <div className="mx-auto max-w-3xl space-y-8">
           <div className="space-y-1">
-            {editable ? (
-              <EditableText
-                value={ticket.title}
-                onCommit={(title) => title.trim() && onUpdate({ title: title.trim() })}
-                singleLine
-                className="text-2xl font-semibold tracking-tight"
-                placeholder="Ticket title"
-              />
-            ) : (
-              <h2 className="text-2xl font-semibold tracking-tight">{ticket.title}</h2>
-            )}
-            {!editable && (
-              <p className="text-xs text-fg-subtle">Title and description are synced read-only from {sourceLabel(ticket.source)}.</p>
-            )}
+            <EditableText
+              value={ticket.title}
+              onCommit={(title) => title.trim() && onUpdate({ title: title.trim() })}
+              singleLine
+              className="text-2xl font-semibold tracking-tight"
+              placeholder="Title"
+            />
           </div>
 
           <AgentCard ticket={ticket} onTab={onTab} />
 
           <Block title="Description">
-            {editable ? (
-              <EditableText
-                value={ticket.description}
-                onCommit={(description) => onUpdate({ description })}
-                placeholder="Add a description…"
-                className="min-h-24 text-[14px] leading-relaxed"
-              />
-            ) : ticket.description ? (
-              <IssueMarkdown text={ticket.description} className="text-[14px] leading-relaxed" />
-            ) : (
-              <p className="text-sm text-fg-subtle">No description</p>
-            )}
+            <EditableText
+              value={ticket.description}
+              onCommit={(description) => onUpdate({ description })}
+              placeholder="Add a description…"
+              className="min-h-24 text-[14px] leading-relaxed"
+            />
           </Block>
 
-          <Block title="Acceptance criteria" hint="One criterion per line; the agent sees them as its definition of done.">
+          <Block title="Definition of done" hint="One point per line. Every agent on this job sees it.">
             <EditableText
               value={ticket.acceptanceCriteria}
               onCommit={(acceptanceCriteria) => onUpdate({ acceptanceCriteria })}
@@ -142,8 +125,6 @@ const AgentCard = ({ ticket, onTab }: { ticket: Ticket; onTab: (t: TicketTab) =>
   const files = diff.data?.files ?? []
   const added = files.reduce((n, f) => n + f.additions, 0)
   const removed = files.reduce((n, f) => n + f.deletions, 0)
-
-  if (!ticket.projectId) return <NeedsProject ticket={ticket} />
 
   let icon = <Bot />
   let headline: React.ReactNode
@@ -278,18 +259,6 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
   return (
     <aside className="w-80 shrink-0 space-y-7 border-l bg-bg-subtle/50 px-5 py-6">
       <SideSection title="Properties">
-        <Prop label="Priority">
-          <span className="flex w-full items-center gap-1.5">
-            <PriorityIcon priority={ticket.priority} />
-            <Select value={ticket.priority} onChange={(e) => onUpdate({ priority: e.target.value as Priority })} className={ghostSelect}>
-              {PRIORITIES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </Select>
-          </span>
-        </Prop>
         <Prop label="Harness">
           <Select
             value={ticket.harness ?? ""}
@@ -369,42 +338,18 @@ const Sidebar = ({ ticket, onUpdate }: { ticket: Ticket; onUpdate: (b: UpdateBod
         {workspace.data && <PathProp label="Worktree" path={workspace.data.path} />}
       </SideSection>
 
-      {ticket.external && (
-        <SideSection title={sourceLabel(ticket.external.provider)}>
-          <Prop label="Key">
-            <button className="flex items-center gap-1 text-accent hover:underline" onClick={() => openExternal(ticket.external!.url)}>
-              {ticket.external.displayKey} <ExternalLink className="size-3" />
-            </button>
-          </Prop>
-          <Prop label="Status">
-            <Badge tone="info">{ticket.external.remoteStatus ?? "—"}</Badge>
-          </Prop>
-          <Prop label="Assignee">{ticket.external.remoteAssignee ?? "Unassigned"}</Prop>
-          {ticket.external.remoteState === "missing" && (
-            <p className="text-xs text-warning">
-              No longer returned by the sync scope (deleted, moved or no permission). Local history is kept.
-            </p>
-          )}
-          <p className="text-[11px] text-fg-subtle">
-            Board moves stay local; AgentDesk never writes back to {sourceLabel(ticket.external.provider)}.
-          </p>
-        </SideSection>
-      )}
-
       <div className="space-y-1 border-t pt-4 text-[11px] text-fg-subtle">
         <div>
           Created <time title={ticket.createdAt}>{relativeTime(ticket.createdAt)}</time> · Updated{" "}
           <time title={ticket.updatedAt}>{relativeTime(ticket.updatedAt)}</time>
         </div>
-        {ticket.source === "local" && (
-          <button
-            className="flex items-center gap-1 pt-2 text-fg-subtle hover:text-danger"
-            onClick={() => confirm("Delete this local ticket?") && del.mutate()}
-            disabled={del.isPending}
-          >
-            <Trash2 className="size-3" /> Delete ticket
-          </button>
-        )}
+        <button
+          className="flex items-center gap-1 pt-2 text-fg-subtle hover:text-danger"
+          onClick={() => confirm(ticket.tracked ? "Delete this job?" : "Delete this session?") && del.mutate()}
+          disabled={del.isPending}
+        >
+          <Trash2 className="size-3" /> {ticket.tracked ? "Delete job" : "Delete session"}
+        </button>
         {del.error && <p className="text-danger">{(del.error as Error).message}</p>}
       </div>
     </aside>

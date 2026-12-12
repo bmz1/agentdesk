@@ -7,7 +7,7 @@
 <p align="center"><strong>A local desktop workspace for Claude Code, Codex, and OpenCode.</strong></p>
 
 <p align="center">
-  Give an agent a ticket, answer questions and approve tool calls as it works, then review its diff before opening a draft PR.
+  Give a project a goal, hand agents jobs toward it, answer questions and approve tool calls as it works, then review its diff before opening a draft PR.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 [![AgentDesk showing an agent conversation next to a Git diff with inline review feedback](docs/screenshots/review-changes.png)](docs/screenshots/review-changes.png)
 
-*Chat + changes keeps the conversation, worktree diff, and review comments in one view. Screenshots use AgentDesk’s built-in mock agent and demo tickets.*
+*Chat + changes keeps the conversation, worktree diff, and review comments in one view. Screenshots use AgentDesk’s built-in mock agent and demo jobs.*
 
 ## Try it
 
@@ -36,7 +36,7 @@ pnpm seed:demo
 pnpm dev:desktop
 ```
 
-1. Open **Demo service** and pick **Document the release process**.
+1. Open **Demo service** and pick the **Document the release process** job.
 2. Select **Agent → Start agent**. The demo project already uses the built-in mock agent, so it needs no provider account.
 3. Allow the file write, then open **Chat + changes** to see the worktree diff and leave a line comment.
 
@@ -57,17 +57,21 @@ The URL contains your local daemon token. Electron connects automatically using 
 
 ## How work flows
 
-### Bring your tickets
+### Projects, jobs, and sessions
 
-Import selected **Jira Cloud**, **Jira Data Center**, or **Linear** issues alongside local tickets. Connections are global: one Jira connection can span many Jira projects, and imported tickets wait under **Unassigned** until you assign each one to any local project (and move it later if needed). Move cards through your local board while the source issues remain read-only. For exploratory work, open a **thread** and use **Track on board** when it becomes a task.
+A **project** is a goal: a feature, a product, or a release, tied to one Git repository. Give it a short goal and a status (active, paused, done).
 
-[![Demo service board with tickets across To do, In progress, In review, Blocked, and Done](docs/screenshots/ticket-board.png)](docs/screenshots/ticket-board.png)
+- A **job** is something an agent works toward, with an optional definition of done. AgentDesk tracks its state (queued, running, needs you, needs review, blocked, done) as agents work and you review.
+- A **session** is a one-off conversation with an agent. Use **Make it a job** when it turns into work worth tracking.
+- The project's **memory** holds the decisions, conventions, and gotchas every agent in the project should know. It and the goal are given to every agent up front. Edit it yourself, or let agents propose updates: each proposal waits on **Today** as a diff for you to approve.
+
+[![Demo service project page with its goal, jobs grouped by state, and the shared memory](docs/screenshots/project-page.png)](docs/screenshots/project-page.png)
 
 ### Run agents in parallel
 
-Pick a harness, model, and permissions per ticket. Each ticket or thread gets a Git worktree and branch, so different tasks can run against the same repository without editing the same checkout. Set a project setup script if new worktrees need dependencies or configuration.
+Pick a harness, model, and permissions per job. Each job or session gets a Git worktree and branch, so different tasks can run against the same repository without editing the same checkout. Set a project setup script if new worktrees need dependencies or configuration.
 
-The **Agents** view shows which sessions are working, need input, or are ready for follow-up. The **Inbox** collects pending approvals and unread updates. Approve or deny tool calls and answer agent questions directly in the conversation. A finished agent turn leaves the ticket’s board status under your control. Open the command palette with **⌘K / Ctrl+K** or jump to the next agent that needs you with **⌘J / Ctrl+J**.
+The **Agents** view shows which sessions are working, need input, or are ready for follow-up. The **Inbox** collects pending approvals and unread updates. Approve or deny tool calls and answer agent questions directly in the conversation. Starting an agent marks a job running; a turn that leaves changes moves it to needs review, and you mark it done. Open the command palette with **⌘K / Ctrl+K** or jump to the next agent that needs you with **⌘J / Ctrl+J**.
 
 [![Live agent session with a plan checklist and a file-write approval awaiting a decision](docs/screenshots/agent-approval.png)](docs/screenshots/agent-approval.png)
 
@@ -81,7 +85,7 @@ For repeatable work, run a [versioned YAML workflow](docs/workflows.md). The bun
 
 ## What runs locally
 
-The Electron app and CLI talk to a loopback-only, token-authenticated daemon over HTTP. The daemon owns the agent processes, streams events to the UI over SSE, and stores tickets, transcripts, and workflow state in SQLite. It keeps running when the app window closes. If the daemon restarts, interrupted sessions and workflows can be resumed. See [Architecture](docs/architecture.md) and [Recovery behavior](docs/operations.md#recovery-behaviour).
+The Electron app and CLI talk to a loopback-only, token-authenticated daemon over HTTP. The daemon owns the agent processes, streams events to the UI over SSE, and stores projects, jobs, transcripts, and workflow state in SQLite. It keeps running when the app window closes. If the daemon restarts, interrupted sessions and workflows can be resumed. See [Architecture](docs/architecture.md) and [Recovery behavior](docs/operations.md#recovery-behaviour).
 
 Git worktrees provide checkout isolation. Process isolation depends on the harness and sandbox configuration. Model requests use the provider configured in your harness. See [Security](docs/security.md) for permissions and the trust boundary.
 

@@ -1,6 +1,5 @@
-import type { StoredAgentEvent, Ticket } from "@agentdesk/contracts"
+import type { StoredAgentEvent } from "@agentdesk/contracts"
 import { describe, expect, it } from "vitest"
-import { groupByStatus, sortKeyBetween } from "../src/renderer/features/board/board"
 import { parsePatch } from "../src/renderer/features/diff/diff-viewer"
 import { TranscriptBuilder } from "../src/renderer/features/session/transcript-model"
 
@@ -28,21 +27,6 @@ describe("TranscriptBuilder", () => {
     expect(b.items[2]).toMatchObject({ done: true, result: "file.txt" })
     expect(b.items[3]).toMatchObject({ decision: "allow" })
     expect(b.lastId).toBe(events.at(-1)!.id)
-  })
-})
-
-describe("board ordering", () => {
-  it("computes sort keys between neighbours", () => {
-    expect(sortKeyBetween(undefined, undefined)).toBe(0)
-    expect(sortKeyBetween(undefined, 5)).toBe(4)
-    expect(sortKeyBetween(5, undefined)).toBe(6)
-    expect(sortKeyBetween(1, 2)).toBe(1.5)
-  })
-  it("groups by status ordered by sortOrder", () => {
-    const t = (id: string, status: Ticket["status"], sortOrder: number) => ({ id, status, sortOrder, updatedAt: "2026-01-01" }) as Ticket
-    const g = groupByStatus([t("a", "todo", 2), t("b", "todo", 1), t("c", "done", 0)])
-    expect(g.get("todo")!.map((x) => x.id)).toEqual(["b", "a"])
-    expect(g.get("blocked")).toEqual([])
   })
 })
 

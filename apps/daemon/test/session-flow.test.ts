@@ -18,7 +18,6 @@ describe("first milestone: ticket → headless agent in a worktree → live tran
 
     const ticket = await api.post("/tickets", { projectId: project.id, title: "Add notes file", description: "Write notes" })
     expect(ticket.identifier).toBe("DA-1")
-    expect(ticket.source).toBe("local")
 
     const session = await api.post(`/tickets/${ticket.id}/sessions`, { prompt: "please write notes" })
     expect(session.harness).toBe("mock")

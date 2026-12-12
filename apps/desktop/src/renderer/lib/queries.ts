@@ -16,6 +16,7 @@ export const qk = {
   harnesses: ["harnesses"] as const,
   projects: ["projects"] as const,
   project: (id: string) => ["projects", id] as const,
+  memory: (projectId: string) => ["projects", projectId, "memory"] as const,
   tickets: (q: TicketQuery = {}) => ["tickets", "list", q] as const,
   ticket: (id: string) => ["tickets", "detail", id] as const,
   ticketActivity: (id: string) => ["tickets", "detail", id, "activity"] as const,
@@ -34,8 +35,6 @@ export const qk = {
   run: (id: string) => ["runs", "detail", id] as const,
   workflows: ["workflows"] as const,
   workflow: (id: string) => ["workflows", id] as const,
-  sources: ["sources"] as const,
-  sourceConnections: ["sources", "connections"] as const,
   limits: ["limits"] as const
 }
 
@@ -47,6 +46,7 @@ export const q = {
   limits: () => queryOptions({ queryKey: qk.limits, queryFn: api.limits, staleTime: Infinity }),
   projects: () => queryOptions({ queryKey: qk.projects, queryFn: api.projects }),
   /** Null for a ticket that is not assigned to a project: the query stays idle. */
+  memory: (projectId: string) => queryOptions({ queryKey: qk.memory(projectId), queryFn: () => api.memory(projectId) }),
   project: (id: string | null) => queryOptions({ queryKey: qk.project(id ?? ""), queryFn: () => api.project(id!), enabled: !!id }),
   tickets: (query: TicketQuery = {}) => queryOptions({ queryKey: qk.tickets(query), queryFn: () => api.tickets(query) }),
   ticket: (id: string) => queryOptions({ queryKey: qk.ticket(id), queryFn: () => api.ticket(id) }),
@@ -66,9 +66,7 @@ export const q = {
   runs: (status?: string) => queryOptions({ queryKey: qk.runs(status), queryFn: () => api.runs(status) }),
   run: (id: string) => queryOptions({ queryKey: qk.run(id), queryFn: () => api.run(id) }),
   workflows: () => queryOptions({ queryKey: qk.workflows, queryFn: api.workflows }),
-  workflow: (id: string) => queryOptions({ queryKey: qk.workflow(id), queryFn: () => api.workflow(id) }),
-  sources: () => queryOptions({ queryKey: qk.sources, queryFn: api.sources, staleTime: Infinity }),
-  sourceConnections: () => queryOptions({ queryKey: qk.sourceConnections, queryFn: api.sourceConnections })
+  workflow: (id: string) => queryOptions({ queryKey: qk.workflow(id), queryFn: () => api.workflow(id) })
 }
 
 type Sessions = ReadonlyArray<AgentSession>
@@ -157,10 +155,6 @@ export const applyNotice = (n: ChangeNotice) => {
       break
     case "workflows":
       inv(qk.workflows)
-      break
-    case "sources":
-      inv(qk.sourceConnections)
-      inv(["tickets"])
       break
   }
 }

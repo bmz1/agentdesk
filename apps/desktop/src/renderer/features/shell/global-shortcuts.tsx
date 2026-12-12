@@ -30,7 +30,7 @@ export const GlobalShortcuts = () => {
   useShortcut("newTicket", () => useUi.getState().openCreateTicket())
   useShortcut("toggleSidebar", () => useUi.getState().toggleSidebar())
   useShortcut("goInbox", () => void navigate({ to: "/inbox" }))
-  useShortcut("goIssues", () => void navigate({ to: "/issues" }))
+  useShortcut("goJobs", () => void navigate({ to: "/jobs" }))
   useShortcut("goAgents", () => void navigate({ to: "/agents" }))
   useShortcut("goWorkflows", () => void navigate({ to: "/workflows" }))
   useShortcut("goProjects", () => void navigate({ to: "/projects" }))

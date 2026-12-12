@@ -236,15 +236,6 @@ importers:
       '@agentdesk/harness-opencode':
         specifier: workspace:*
         version: link:../../packages/harness-opencode
-      '@agentdesk/jira':
-        specifier: workspace:*
-        version: link:../../packages/jira
-      '@agentdesk/linear':
-        specifier: workspace:*
-        version: link:../../packages/linear
-      '@agentdesk/task-source':
-        specifier: workspace:*
-        version: link:../../packages/task-source
       '@agentdesk/workflows':
         specifier: workspace:*
         version: link:../../packages/workflows
@@ -470,30 +461,6 @@ importers:
       '@opencode/client':
         specifier: 2.2.6
         version: 2.2.6(effect@4.1.4)
-      effect:
-        specifier: 4.1.4
-        version: 4.1.4
-
-  packages/jira:
-    dependencies:
-      '@agentdesk/task-source':
-        specifier: workspace:*
-        version: link:../task-source
-      effect:
-        specifier: 4.1.4
-        version: 4.1.4
-
-  packages/linear:
-    dependencies:
-      '@agentdesk/task-source':
-        specifier: workspace:*
-        version: link:../task-source
-      effect:
-        specifier: 4.1.4
-        version: 4.1.4
-
-  packages/task-source:
-    dependencies:
       effect:
         specifier: 4.1.4
         version: 4.1.4

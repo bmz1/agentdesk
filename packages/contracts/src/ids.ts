@@ -10,14 +10,6 @@ export const BOARD_STATUSES: ReadonlyArray<BoardStatus> = ["todo", "in_progress"
 export const Priority = Schema.Literals(["none", "low", "medium", "high", "urgent"])
 export type Priority = typeof Priority.Type
 
-/**
- * Where a ticket came from: "local" or the id of a registered task source
- * ("jira", "linear", …). Open-ended so new sources need no contract change.
- */
-export const TicketSource = Schema.String
-export type TicketSource = typeof TicketSource.Type
-export const LOCAL_SOURCE = "local"
-
 export const GitProvider = Schema.Literals(["github", "gitlab", "none"])
 export type GitProvider = typeof GitProvider.Type
 
@@ -62,6 +54,9 @@ export type StepState = typeof StepState.Type
 
 export const ApprovalDecision = Schema.Literals(["allow", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
+
+export const ProjectStatus = Schema.Literals(["active", "paused", "done"])
+export type ProjectStatus = typeof ProjectStatus.Type
 
 export const PermissionMode = Schema.Literals(["ask", "accept_edits", "auto", "plan", "unrestricted"])
 export type PermissionMode = typeof PermissionMode.Type

@@ -1,4 +1,4 @@
-import type { BoardStatus, HarnessId, Priority, RunStatus, SessionState, Ticket } from "@agentdesk/contracts"
+import type { BoardStatus, HarnessId, Priority, RunStatus, SessionState } from "@agentdesk/contracts"
 import {
   AlertOctagon,
   Bot,
@@ -106,20 +106,6 @@ export const HarnessBadge = ({ harness }: { harness: HarnessId | null }) =>
       {HARNESS_LABELS[harness]}
     </Badge>
   ) : null
-
-/** Display name for a ticket source id ("jira" → "Jira"); unknown ids are title-cased. */
-export const sourceLabel = (source: string) =>
-  ({ local: "Local", jira: "Jira", linear: "Linear", github: "GitHub" })[source] ?? source.charAt(0).toUpperCase() + source.slice(1)
-
-export const SourceBadge = ({ ticket }: { ticket: Ticket }) =>
-  ticket.source !== "local" ? (
-    <Badge tone={ticket.external?.remoteState === "missing" ? "warning" : "info"} title={ticket.external?.remoteStatus ?? undefined}>
-      {sourceLabel(ticket.source)}
-      {ticket.external?.remoteState === "missing" ? " · missing" : ""}
-    </Badge>
-  ) : (
-    <Badge tone="neutral">Local</Badge>
-  )
 
 const runTone: Record<RunStatus, "neutral" | "accent" | "success" | "warning" | "danger" | "info"> = {
   queued: "neutral",
