@@ -21,6 +21,7 @@ export const q = {
   runs: (id: string) => queryOptions({ queryKey: ["projects", id, "runs"], queryFn: () => api.runs(id) }),
   research: (id: string, query = "", history = false) =>
     queryOptions({ queryKey: ["projects", id, "research", query, history], queryFn: () => api.research(id, query, history) }),
+  comparisons: (id: string) => queryOptions({ queryKey: ["projects", id, "comparisons"], queryFn: () => api.comparisons(id) }),
   brief: (id: string) => queryOptions({ queryKey: ["projects", id, "brief"], queryFn: () => api.brief(id) }),
   context: (id: string, nodeId?: string) =>
     queryOptions({ queryKey: ["projects", id, "context", nodeId], queryFn: () => api.context(id, nodeId) }),

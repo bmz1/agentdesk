@@ -8,6 +8,12 @@
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
+### Phase 4: variants, launch, compare, decompose
+
+- `POST /projects/:id/nodes/:node/fork` creates a `variant` node (sibling of the source, `forked_from` edge) with its own worktree on the source's base. `…/decide` records winner, park or dead end (reason required for the latter two). `…/launch` ensures the worktree, runs a pending setup script, recompiles context and returns the command and `AGENTDESK_PROJECT`/`AGENTDESK_NODE` variables; the CLI runs it, prints it (`--print-cmd`) or hands it to a terminal template (`--terminal`, `$AGENTDESK_TERMINAL`).
+- Steward `compare` (`compareNodeIds`, ≥2) gets deterministic facts (changed files, line counts, overlap, latest test status, diff excerpt) and returns a trade-off matrix stored in `comparisons` (migration 5). Steward `decompose` (`nodeId`) may only add new child nodes and `depends_on` edges from them.
+- context.md gains a "Sibling Variants" section in a variant's worktree. The companion has a Compare tab and fork/launch/decide actions in the node inspector.
+
 ### Phase 3: source refresh and drift
 
 - Steward `refresh_sources` re-reads pinned references (never notes) on explicit request only: `agentdesk refresh [ref...]`, the research page's Refresh button, or `POST /projects/:id/steward {"job":"refresh_sources","sourceRefs":[…]}`.

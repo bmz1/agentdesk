@@ -9,6 +9,9 @@ import {
   CreateNodeBody,
   UpdateNodeBody,
   CreateEdgeBody,
+  DecideNodeBody,
+  ForkNodeBody,
+  LaunchNodeBody,
   CreateResearchBody,
   CreateSourceBody,
   RetireResearchBody,
@@ -31,6 +34,7 @@ import { Timeline } from "../services/timeline"
 import { Research } from "../services/research"
 import { Memory } from "../services/memory"
 import { Sources } from "../services/sources"
+import { Variants } from "../services/variants"
 import { ContextCompiler } from "../services/context-compiler"
 import { Database } from "../services/database"
 import { HarnessSettings } from "../services/harness-settings"
@@ -255,6 +259,28 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
   )
   app.delete("/projects/:id/nodes/:nodeId", (c) =>
     respond(c, Graph.use((g) => g.remove(id(c), c.req.param("nodeId"))).pipe(refresh(id(c))))
+  )
+  const nodeRef = (c: { req: { param: (k: string) => string } }) => decodeURIComponent(c.req.param("nodeId"))
+  app.post("/projects/:id/nodes/:nodeId/fork", (c) =>
+    respond(c, body(c, ForkNodeBody).pipe(Effect.flatMap((b) => Variants.use((v) => v.fork(id(c), nodeRef(c), b)))), 201)
+  )
+  app.post("/projects/:id/nodes/:nodeId/decide", (c) =>
+    respond(
+      c,
+      body(c, DecideNodeBody).pipe(
+        Effect.flatMap((b) => Variants.use((v) => v.decide(id(c), nodeRef(c), b))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.post("/projects/:id/nodes/:nodeId/launch", (c) =>
+    respond(c, body(c, LaunchNodeBody).pipe(Effect.flatMap((b) => Variants.use((v) => v.launch(id(c), nodeRef(c), b.harness)))))
+  )
+  app.get("/projects/:id/comparisons", (c) =>
+    respond(
+      c,
+      Variants.use((v) => v.comparisons(id(c)))
+    )
   )
   app.post("/projects/:id/edges", (c) =>
     respond(

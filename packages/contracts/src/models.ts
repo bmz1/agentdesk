@@ -305,6 +305,19 @@ export const StewardPatch = Schema.Struct({
       })
     )
   ),
+  /** compare only: a trade-off matrix over the compared variants. */
+  comparison: Schema.optional(
+    Schema.Struct({
+      summary: Schema.NonEmptyString,
+      criteria: Schema.Array(
+        Schema.Struct({
+          name: Schema.NonEmptyString,
+          cells: Schema.Array(Schema.Struct({ nodeId: Schema.NonEmptyString, assessment: Schema.String }))
+        })
+      ),
+      recommendation: Schema.optional(NullableString)
+    })
+  ),
   timeline: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -413,6 +426,48 @@ export const HarnessSettings = Schema.Struct({
   })
 })
 export type HarnessSettings = typeof HarnessSettings.Type
+
+export const VariantFacts = Schema.Struct({
+  nodeId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  branch: NullableString,
+  files: Schema.Array(Schema.String),
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  /** Files this variant changes that another compared variant also changes. */
+  overlap: Schema.Array(Schema.String),
+  testStatus: NullableString
+})
+export type VariantFacts = typeof VariantFacts.Type
+
+export const Comparison = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  nodeIds: Schema.Array(Schema.String),
+  facts: Schema.Array(VariantFacts),
+  summary: Schema.String,
+  criteria: Schema.Array(
+    Schema.Struct({ name: Schema.String, cells: Schema.Array(Schema.Struct({ nodeId: Schema.String, assessment: Schema.String })) })
+  ),
+  recommendation: NullableString,
+  stewardRunId: NullableString,
+  createdAt: Schema.String
+})
+export type Comparison = typeof Comparison.Type
+
+/** What `agentdesk launch` runs: the native harness in the node's worktree with attribution variables. */
+export const LaunchPlan = Schema.Struct({
+  nodeId: Schema.String,
+  workspaceId: Schema.String,
+  cwd: Schema.String,
+  harness: HarnessId,
+  command: Schema.Array(Schema.String),
+  env: Schema.Record(Schema.String, Schema.String),
+  /** Setup output when the worktree's setup script ran for this launch. */
+  setup: Schema.optional(Schema.Struct({ ok: Schema.Boolean, output: Schema.String }))
+})
+export type LaunchPlan = typeof LaunchPlan.Type
 
 /** `GET /projects/:id/memory/:ref`: one memory item with its citations, history and related events. */
 export const MemoryRecord = Schema.Union([

@@ -275,3 +275,24 @@ it("pins sources, shows them and refreshes them for drift", async () => {
   expect((await exec("source", "PAY-13")).stdout).toContain("Retry once")
   expect((await exec("source", "nope")).code).toBe(Exit.target)
 })
+
+it("forks, launches, decides and decomposes from the command line", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  const { id } = await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "codex" })
+  const task = await api.post("/projects/" + id + "/nodes", { kind: "task", title: "Sync" })
+  const exec = cli(daemonEnv(daemon.url), cwd)
+  const forked = (await exec("fork", task.id.slice(0, 6), "--title", "Polling", "--json")).json()
+  expect(forked.node.kind).toBe("variant")
+  const printed = await exec("launch", forked.node.id, "--print-cmd")
+  expect(printed.stdout).toBe(
+    "cd " + forked.workspace.path + " && AGENTDESK_PROJECT=" + id + " AGENTDESK_NODE=" + forked.node.id + " codex"
+  )
+  const marker = join(forked.workspace.path, "opened")
+  expect((await exec("launch", forked.node.id, "--terminal", "echo {cwd} > " + marker)).code).toBe(0)
+  expect(readFileSync(marker, "utf8").trim()).toBe(forked.workspace.path)
+  expect((await exec("decide", forked.node.id, "--winner", "--park", "x")).code).toBe(Exit.usage)
+  expect((await exec("decide", forked.node.id, "--dead-end", "Too slow")).stdout).toBe("Polling · dead_end · Too slow")
+  expect((await exec("compare", forked.node.id)).code).toBe(Exit.usage)
+})

@@ -1,4 +1,7 @@
 import type {
+  Comparison,
+  LaunchPlan,
+  ProjectNode,
   BriefItem,
   ProjectGraph,
   TimelineEvent,
@@ -83,6 +86,14 @@ export const api = {
   intake: (id: string, rawInput: string) => request<ProjectIntake>("POST", "/projects/" + id + "/intakes", { rawInput }),
   retryIntake: (id: string, intake: string) => request<ProjectIntake>("POST", "/projects/" + id + "/intakes/" + intake + "/assemble"),
   runs: (id: string) => request<StewardRun[]>("GET", "/projects/" + id + "/steward"),
+  fork: (id: string, node: string, title: string) =>
+    request<{ node: ProjectNode; workspace: Workspace }>("POST", "/projects/" + id + "/nodes/" + node + "/fork", { title }),
+  decide: (id: string, node: string, outcome: "winner" | "park" | "dead_end", reason?: string) =>
+    request<ProjectNode>("POST", "/projects/" + id + "/nodes/" + node + "/decide", { outcome, reason }),
+  launch: (id: string, node: string) => request<LaunchPlan>("POST", "/projects/" + id + "/nodes/" + node + "/launch", {}),
+  compare: (id: string, compareNodeIds: string[]) =>
+    request<StewardRun[]>("POST", "/projects/" + id + "/steward", { job: "compare", compareNodeIds }),
+  comparisons: (id: string) => request<Comparison[]>("GET", "/projects/" + id + "/comparisons"),
   refreshSources: (id: string) => request<StewardRun[]>("POST", "/projects/" + id + "/steward", { job: "refresh_sources" }),
   acknowledgeDrift: (id: string, source: string) => request<PinnedSource>("POST", "/projects/" + id + "/sources/" + source + "/ack"),
   status: (id: string, node: string, status: NodeStatus) => request<unknown>("PATCH", "/projects/" + id + "/nodes/" + node, { status }),
