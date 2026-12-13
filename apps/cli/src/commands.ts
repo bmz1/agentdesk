@@ -16,7 +16,8 @@ import type {
   PinnedSource,
   ResearchItem,
   TimelineEvent,
-  StewardRun
+  StewardRun,
+  BeadsSyncResult
 } from "@agentdesk/contracts"
 import { shortRef } from "@agentdesk/contracts"
 import { Cause, Console, Effect, Option, Stream } from "effect"
@@ -338,9 +339,20 @@ const sync = Command.make("sync", {}, () =>
     const { d, base } = yield* current
     const trigger = (job: string) => d.post<StewardRun[]>(base + "/steward?trigger=cli", { job })
     const runs = [...(yield* trigger("digest")), ...(yield* trigger("reconcile"))]
-    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+    // Reconcile already exchanged tasks with Beads; this reports the final state.
+    const beads = yield* d.post<BeadsSyncResult>(base + "/beads/sync", {})
+    yield* emit({ runs, beads }, () => [
+      ...runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"),
+      beads.status.available
+        ? "beads (" +
+          beads.status.binary!.split("/").pop() +
+          ") · " +
+          (beads.created + beads.updated + beads.removed + beads.edges) +
+          " changes"
+        : "beads off · " + beads.status.reason
+    ])
   })
-).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
+).pipe(Command.withDescription("Digest new activity, reconcile with Git and sync Beads tasks"), Command.provide(Daemon.layer))
 
 const sourceKinds = ["jira", "confluence", "slack", "github", "linear", "url"] as const
 const inferKind = (ref: string): (typeof sourceKinds)[number] =>
