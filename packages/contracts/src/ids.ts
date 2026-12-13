@@ -59,7 +59,8 @@ export const TimelineEventKind = Schema.Literals([
   "memory_consolidated",
   "timeline_summarized",
   "source_pinned",
-  "drift_acknowledged"
+  "drift_acknowledged",
+  "variants_compared"
 ])
 export type TimelineEventKind = typeof TimelineEventKind.Type
 

@@ -119,7 +119,12 @@ describe("db migrations", () => {
         "INSERT INTO research_items (id, project_id, title, finding, citations, file_stamps, created_at, updated_at) VALUES ('r1', 'p1', 't', 'f', '[]', '[]', ?, ?)"
       )
       .run(now, now)
-    expect(migrate(sqlite, migrations)).toEqual([4])
+    expect(
+      migrate(
+        sqlite,
+        migrations.filter((m) => m.id <= 4)
+      )
+    ).toEqual([4])
     const items = sqlite.prepare("SELECT id, project_id, text FROM brief_items").all() as Array<{
       id: string
       project_id: string

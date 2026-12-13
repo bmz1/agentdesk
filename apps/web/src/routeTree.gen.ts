@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as ProjectsProjectIdIndexRouteImport } from './routes/projects.$projectId.index'
+import { Route as ProjectsProjectIdCompareRouteImport } from './routes/projects.$projectId.compare'
 import { Route as ProjectsProjectIdMapRouteImport } from './routes/projects.$projectId.map'
 import { Route as ProjectsProjectIdResearchRouteImport } from './routes/projects.$projectId.research'
 import { Route as ProjectsProjectIdTimelineRouteImport } from './routes/projects.$projectId.timeline'
@@ -37,6 +38,12 @@ const ProjectsProjectIdIndexRoute = ProjectsProjectIdIndexRouteImport.update({
   path: '/',
   getParentRoute: () => ProjectsProjectIdRoute,
 } as any)
+const ProjectsProjectIdCompareRoute =
+  ProjectsProjectIdCompareRouteImport.update({
+    id: '/compare',
+    path: '/compare',
+    getParentRoute: () => ProjectsProjectIdRoute,
+  } as any)
 const ProjectsProjectIdMapRoute = ProjectsProjectIdMapRouteImport.update({
   id: '/map',
   path: '/map',
@@ -59,6 +66,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
+  '/projects/$projectId/compare': typeof ProjectsProjectIdCompareRoute
   '/projects/$projectId/map': typeof ProjectsProjectIdMapRoute
   '/projects/$projectId/research': typeof ProjectsProjectIdResearchRoute
   '/projects/$projectId/timeline': typeof ProjectsProjectIdTimelineRoute
@@ -67,6 +75,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
+  '/projects/$projectId/compare': typeof ProjectsProjectIdCompareRoute
   '/projects/$projectId/map': typeof ProjectsProjectIdMapRoute
   '/projects/$projectId/research': typeof ProjectsProjectIdResearchRoute
   '/projects/$projectId/timeline': typeof ProjectsProjectIdTimelineRoute
@@ -77,6 +86,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/settings': typeof SettingsRoute
   '/projects/$projectId': typeof ProjectsProjectIdRouteWithChildren
+  '/projects/$projectId/compare': typeof ProjectsProjectIdCompareRoute
   '/projects/$projectId/map': typeof ProjectsProjectIdMapRoute
   '/projects/$projectId/research': typeof ProjectsProjectIdResearchRoute
   '/projects/$projectId/timeline': typeof ProjectsProjectIdTimelineRoute
@@ -88,6 +98,7 @@ export interface FileRouteTypes {
     | '/'
     | '/settings'
     | '/projects/$projectId'
+    | '/projects/$projectId/compare'
     | '/projects/$projectId/map'
     | '/projects/$projectId/research'
     | '/projects/$projectId/timeline'
@@ -96,6 +107,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/settings'
+    | '/projects/$projectId/compare'
     | '/projects/$projectId/map'
     | '/projects/$projectId/research'
     | '/projects/$projectId/timeline'
@@ -105,6 +117,7 @@ export interface FileRouteTypes {
     | '/'
     | '/settings'
     | '/projects/$projectId'
+    | '/projects/$projectId/compare'
     | '/projects/$projectId/map'
     | '/projects/$projectId/research'
     | '/projects/$projectId/timeline'
@@ -147,6 +160,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsProjectIdIndexRouteImport
       parentRoute: typeof ProjectsProjectIdRoute
     }
+    '/projects/$projectId/compare': {
+      id: '/projects/$projectId/compare'
+      path: '/compare'
+      fullPath: '/projects/$projectId/compare'
+      preLoaderRoute: typeof ProjectsProjectIdCompareRouteImport
+      parentRoute: typeof ProjectsProjectIdRoute
+    }
     '/projects/$projectId/map': {
       id: '/projects/$projectId/map'
       path: '/map'
@@ -172,6 +192,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface ProjectsProjectIdRouteChildren {
+  ProjectsProjectIdCompareRoute: typeof ProjectsProjectIdCompareRoute
   ProjectsProjectIdMapRoute: typeof ProjectsProjectIdMapRoute
   ProjectsProjectIdResearchRoute: typeof ProjectsProjectIdResearchRoute
   ProjectsProjectIdTimelineRoute: typeof ProjectsProjectIdTimelineRoute
@@ -179,6 +200,7 @@ interface ProjectsProjectIdRouteChildren {
 }
 
 const ProjectsProjectIdRouteChildren: ProjectsProjectIdRouteChildren = {
+  ProjectsProjectIdCompareRoute: ProjectsProjectIdCompareRoute,
   ProjectsProjectIdMapRoute: ProjectsProjectIdMapRoute,
   ProjectsProjectIdResearchRoute: ProjectsProjectIdResearchRoute,
   ProjectsProjectIdTimelineRoute: ProjectsProjectIdTimelineRoute,

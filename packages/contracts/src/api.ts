@@ -87,6 +87,8 @@ export type CreateEdgeBody = typeof CreateEdgeBody.Type
 
 export const ForkNodeBody = Schema.Struct({
   title: Schema.NonEmptyString,
+  /** Base the new worktree on this branch or commit instead of the source node's base. */
+  from: Schema.optional(Schema.NonEmptyString),
   summary: Schema.optional(Schema.String),
   harness: Schema.optional(Schema.NullOr(HarnessId))
 })
@@ -97,6 +99,9 @@ export const DecideNodeBody = Schema.Struct({
   reason: Schema.optional(Schema.String)
 })
 export type DecideNodeBody = typeof DecideNodeBody.Type
+
+export const LaunchNodeBody = Schema.Struct({ harness: Schema.optional(HarnessId) })
+export type LaunchNodeBody = typeof LaunchNodeBody.Type
 
 export const CreateResearchBody = Schema.Struct({
   nodeId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -171,6 +176,7 @@ export const ChangeNotice = Schema.Struct({
     "steward",
     "context",
     "brief",
+    "comparisons",
     "settings",
     "limits"
   ]),

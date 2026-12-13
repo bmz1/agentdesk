@@ -263,3 +263,38 @@ export const briefItems = sqliteTable(
   },
   (t) => [index("brief_items_project_idx").on(t.projectId, t.removedAt, t.sortOrder)]
 )
+
+/** Deterministic per-variant facts gathered before a compare run. */
+export interface StoredVariantFacts {
+  readonly nodeId: string
+  readonly title: string
+  readonly status: string
+  readonly branch: string | null
+  readonly files: ReadonlyArray<string>
+  readonly additions: number
+  readonly deletions: number
+  readonly overlap: ReadonlyArray<string>
+  readonly testStatus: string | null
+}
+export interface StoredCriterion {
+  readonly name: string
+  readonly cells: ReadonlyArray<{ readonly nodeId: string; readonly assessment: string }>
+}
+
+export const comparisons = sqliteTable(
+  "comparisons",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    nodeIds: json<Array<string>>("node_ids").notNull(),
+    facts: json<Array<StoredVariantFacts>>("facts").notNull(),
+    summary: text("summary").notNull().default(""),
+    criteria: json<Array<StoredCriterion>>("criteria").notNull(),
+    recommendation: text("recommendation"),
+    stewardRunId: text("steward_run_id").references(() => stewardRuns.id, { onDelete: "set null" }),
+    createdAt: ts("created_at").notNull()
+  },
+  (t) => [index("comparisons_project_idx").on(t.projectId, t.createdAt)]
+)
