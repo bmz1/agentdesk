@@ -7,7 +7,7 @@ import { applyBriefOps, findBriefItem, listBrief, toBriefItem } from "./brief"
 import { projectStore } from "./project-store"
 import { eventsCiting, findResearch, refreshStale, researchHistory, toResearchItem } from "./research"
 
-function findNode(db: Db, projectId: string, ref: string) {
+export function findNode(db: Db, projectId: string, ref: string) {
   const exact = db
     .select()
     .from(projectNodes)

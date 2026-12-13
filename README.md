@@ -55,10 +55,10 @@ To try it without provider calls, register the project in the companion and pick
  AgentDesk daemon (127.0.0.1:4317, SQLite)
    ├─ deterministic layer: Git and worktree state, transcript deltas, context compiler (no tokens)
    └─ Steward: a read-only headless run of your own harness, using your own MCPs
-        jobs: assemble · digest · reconcile · consolidate · refresh_sources
+        jobs: assemble · digest · reconcile · consolidate · refresh_sources · compare · decompose
    │ HTTP + SSE
    ▼
- Companion lens in your browser: mind map, timeline, research vault, context preview
+ Companion lens in your browser: mind map, timeline, research vault, variant compare, context preview
 ```
 
 - **`agentdesk init`** writes hooks only inside the repository (`.claude/settings.local.json`, `.codex/hooks.json`, `.opencode/plugins/agentdesk.ts`, `.agents/hooks.json`) and excludes them and `.agentdesk/` through `.git/info/exclude`. Nothing in `~/` changes.
@@ -66,6 +66,7 @@ To try it without provider calls, register the project in the companion and pick
 - **Digest.** On `PreCompact`, `SessionEnd` or `agentdesk sync`, the Steward reads only the new part of the transcript and records findings, decisions and dead ends. Trivial turns are skipped, and digests default to a small model.
 - **Reconcile.** `agentdesk sync` also checks remaining tasks against Git and the project's test command.
 - **Refresh and drift.** `agentdesk refresh` (or **Refresh** on the research page) re-reads pinned tickets, docs, threads and PRs through your harness's MCPs. Nothing polls in the background. When a source changed in a way that affects the work, AgentDesk records a `source_drifted` event, shows a drift alert in the companion and in context.md, and the Steward may update tasks and requirements. Acknowledge the alert once you have adjusted.
+- **Variants.** Fork a node into sibling variants (`agentdesk fork`), each in its own worktree from the same base. `agentdesk launch` opens a harness in a node's worktree with session attribution, `agentdesk decide` records why a variant won, was parked or was a dead end, and `agentdesk compare` asks the Steward for a side-by-side trade-off matrix next to each variant's diff. `agentdesk decompose` breaks a goal into dependency-linked tasks.
 - **context.md** is regenerated per worktree, at most 3,200 characters: the brief, the worktree's focus, what landed and what is in flight, current findings, dead ends, unblocked tasks and pinned sources.
 
 The Steward runs in plan or read-only mode and returns a validated JSON patch. A rejected reference rolls the whole patch back.
@@ -96,13 +97,22 @@ agentdesk pin PAY-13 | <url> [--kind jira|confluence|slack|github|linear|url]
 agentdesk pin --note "<pasted text>"
 agentdesk source [ref] [--ack]             # list sources, show one, acknowledge drift
 agentdesk refresh [ref...]                  # re-read pinned sources and flag drift
-agentdesk sync                              # digest new activity, then reconcile
+agentdesk fork <node> --title "Variant B" [--from <branch>]
+agentdesk launch <node> [--harness codex] [--print-cmd] [--terminal "<template with {cwd} {cmd}>"]
+agentdesk decide <node> --winner | --park "<reason>" | --dead-end "<reason>"
+agentdesk compare <node> <node> [...]
+agentdesk decompose <node>
+agentdesk sync                              # digest new activity, reconcile, sync Beads tasks
 agentdesk consolidate
 agentdesk mcp                               # stdio MCP server: search, timeline, get, brief
 agentdesk ui
 ```
 
 Add `--json` to any command for machine-readable output. `agentdesk --help` lists exit codes, and `agentdesk skill` prints the instructions agents receive.
+
+## Optional: Beads
+
+If the repository has a `.beads/` directory and `bd` (or `br`) is on your `PATH`, AgentDesk mirrors Beads issues into the map as tasks with their dependencies. When the Steward decomposes a goal or reconciles finished work, it writes the change back with `bd create`, `bd close` and `bd dep add`, so agents running `bd ready` see it right away. Research, sources, sessions and the timeline never go into `.beads/`. Set the project's `beadsMode` to `off` to turn this off, or to `enabled` to make a missing `bd` an error. See [docs/architecture.md](docs/architecture.md#optional-beads-integration).
 
 ## What runs locally
 

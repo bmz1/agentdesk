@@ -172,7 +172,7 @@ it("merges project hooks idempotently and supports cross-harness recall", async 
   expect((await exec("brief")).stdout).toContain("Cap retries")
   expect((await exec("timeline", "--limit", "1", "--json")).json()[0].kind).toBe("research_captured")
   await api.patch("/projects/" + project.id, { stewardHarness: "mock" })
-  expect((await exec("sync", "--json")).json()[0].job).toBe("reconcile")
+  expect((await exec("sync", "--json")).json().runs[0].job).toBe("reconcile")
 })
 it("does not block when offline or recursively ingest Steward hooks", async () => {
   const env = daemonEnv("http://127.0.0.1:9")
@@ -194,7 +194,7 @@ it("uses Antigravity conversation metadata and explicit sync for planner turns",
   const result = await exec("hook", "antigravity", "SessionStart")
   expect(result.json().injectSteps[0].systemMessage.systemMessage).toContain(".agentdesk/context.md")
   expect((await api.get(root + "/sessions"))[0]).toMatchObject({ externalSessionId: "ag1", transcriptPath, lastDigestCursor: 0 })
-  expect((await exec("sync", "--json")).json().map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
+  expect((await exec("sync", "--json")).json().runs.map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
 })
 
 it("accepts intake arguments and piped notes verbatim", async () => {
@@ -274,4 +274,25 @@ it("pins sources, shows them and refreshes them for drift", async () => {
   expect(refreshed.runs[0]).toMatchObject({ job: "refresh_sources", status: "completed" })
   expect((await exec("source", "PAY-13")).stdout).toContain("Retry once")
   expect((await exec("source", "nope")).code).toBe(Exit.target)
+})
+
+it("forks, launches, decides and decomposes from the command line", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  const { id } = await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "codex" })
+  const task = await api.post("/projects/" + id + "/nodes", { kind: "task", title: "Sync" })
+  const exec = cli(daemonEnv(daemon.url), cwd)
+  const forked = (await exec("fork", task.id.slice(0, 6), "--title", "Polling", "--json")).json()
+  expect(forked.node.kind).toBe("variant")
+  const printed = await exec("launch", forked.node.id, "--print-cmd")
+  expect(printed.stdout).toBe(
+    "cd " + forked.workspace.path + " && AGENTDESK_PROJECT=" + id + " AGENTDESK_NODE=" + forked.node.id + " codex"
+  )
+  const marker = join(forked.workspace.path, "opened")
+  expect((await exec("launch", forked.node.id, "--terminal", "echo {cwd} > " + marker)).code).toBe(0)
+  expect(readFileSync(marker, "utf8").trim()).toBe(forked.workspace.path)
+  expect((await exec("decide", forked.node.id, "--winner", "--park", "x")).code).toBe(Exit.usage)
+  expect((await exec("decide", forked.node.id, "--dead-end", "Too slow")).stdout).toBe("Polling · dead_end · Too slow")
+  expect((await exec("compare", forked.node.id)).code).toBe(Exit.usage)
 })

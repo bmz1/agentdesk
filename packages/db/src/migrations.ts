@@ -239,5 +239,23 @@ CREATE INDEX research_superseded_idx ON research_items(superseded_by);
 
 ALTER TABLE timeline_events ADD COLUMN summary_id INTEGER;
 `
+  },
+  {
+    id: 5,
+    name: "variant_comparisons",
+    sql: /* sql */ `
+CREATE TABLE comparisons (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  node_ids TEXT NOT NULL,
+  facts TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  criteria TEXT NOT NULL DEFAULT '[]',
+  recommendation TEXT,
+  steward_run_id TEXT REFERENCES steward_runs(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX comparisons_project_idx ON comparisons(project_id, created_at);
+`
   }
 ]

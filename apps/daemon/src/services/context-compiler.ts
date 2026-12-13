@@ -142,6 +142,12 @@ const make = Effect.gen(function* () {
             changed = true
           }
           const node = nodeId ? g.nodes.find((n) => n.id === nodeId) : focus
+          // Variants forked from the same source (and the source itself) tell this worktree what was already tried.
+          const forkedFrom = (id: string | undefined) => g.edges.find((e) => e.relation === "forked_from" && e.fromNodeId === id)?.toNodeId
+          const origin = forkedFrom(node?.id)
+          const siblings = origin
+            ? g.nodes.filter((n) => n.id !== node!.id && (n.id === origin || forkedFrom(n.id) === origin))
+            : g.nodes.filter((n) => node && forkedFrom(n.id) === node.id)
           const content =
             clip(
               redactSecrets(
@@ -201,6 +207,25 @@ const make = Effect.gen(function* () {
                       ),
                     430
                   ),
+                  ...(siblings.length
+                    ? [
+                        section(
+                          "Sibling Variants",
+                          siblings.map(
+                            (n) =>
+                              line(n.title, 60) +
+                              " (" +
+                              n.status +
+                              ") — " +
+                              line(n.outcomeReason || n.summary || "no notes", 90) +
+                              " [" +
+                              shortRef("n", n.id) +
+                              "]"
+                          ),
+                          260
+                        )
+                      ]
+                    : []),
                   section(
                     "Tried & Rejected (Do Not Repeat)",
                     g.nodes

@@ -1,11 +1,24 @@
 import type { ObservedSession, ProjectNode, ResearchItem } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { BookOpen, CheckCircle2, Circle, FlaskConical, GitFork, Lightbulb, MousePointer2, Target, Terminal, XCircle } from "lucide-react"
+import {
+  BookOpen,
+  CheckCircle2,
+  Circle,
+  FlaskConical,
+  GitFork,
+  Lightbulb,
+  MousePointer2,
+  RefreshCw,
+  Target,
+  Terminal,
+  XCircle
+} from "lucide-react"
 import { useReducer } from "react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Citations } from "@/features/project/citations"
 import { layout, neighbor, cardWidth, cardHeight } from "@/features/project/layout"
 import { api } from "@/lib/api"
@@ -32,6 +45,103 @@ function DiffStats({ node }: { node: ProjectNode }) {
       <span className="text-success">+{data.files.reduce((n, f) => n + f.additions, 0)}</span>{" "}
       <span className="text-danger">−{data.files.reduce((n, f) => n + f.deletions, 0)}</span>
     </span>
+  )
+}
+
+type ActionState = { title: string; reason: string; command: string }
+type Action = { type: "title" | "reason" | "command"; value: string }
+
+function NodeActions({ node }: { node: ProjectNode }) {
+  const id = node.projectId
+  const qc = useQueryClient()
+  const [state, dispatch] = useReducer((s: ActionState, a: Action) => ({ ...s, [a.type]: a.value }), { title: "", reason: "", command: "" })
+  const done = () => void qc.invalidateQueries({ queryKey: ["projects", id] })
+  const fork = useMutation({
+    mutationFn: () => api.fork(id, node.id, state.title.trim()),
+    onSuccess: (r) => {
+      dispatch({ type: "title", value: "" })
+      toast.success("Forked " + r.node.title + " on " + r.workspace.branch)
+      done()
+    },
+    onError: (e) => toast.error(e.message)
+  })
+  const decide = useMutation({
+    mutationFn: (outcome: "winner" | "park" | "dead_end") => api.decide(id, node.id, outcome, state.reason.trim() || undefined),
+    onSuccess: () => {
+      dispatch({ type: "reason", value: "" })
+      done()
+    },
+    onError: (e) => toast.error(e.message)
+  })
+  const launch = useMutation({
+    mutationFn: () => api.launch(id, node.id),
+    onSuccess: (plan) => {
+      const line =
+        "cd " +
+        plan.cwd +
+        " && " +
+        Object.entries(plan.env)
+          .map(([k, v]) => k + "=" + v)
+          .join(" ") +
+        " " +
+        plan.command.join(" ")
+      dispatch({ type: "command", value: line })
+      void navigator.clipboard?.writeText(line).then(() => toast.success("Launch command copied"))
+      done()
+    },
+    onError: (e) => toast.error(e.message)
+  })
+  if (node.kind === "goal" && !node.workspaceId) return null
+  return (
+    <section className="space-y-3 border-t pt-4 text-xs" aria-label="Variant actions">
+      <div className="flex gap-2">
+        <Input
+          aria-label="Variant title"
+          placeholder="New variant title"
+          className="h-8 min-w-0 flex-1"
+          value={state.title}
+          onChange={(e) => dispatch({ type: "title", value: e.target.value })}
+        />
+        <Button size="sm" variant="outline" disabled={!state.title.trim() || fork.isPending} onClick={() => fork.mutate()}>
+          <GitFork />
+          Fork
+        </Button>
+      </div>
+      <Button size="sm" variant="outline" disabled={launch.isPending} onClick={() => launch.mutate()}>
+        <Terminal />
+        Launch command
+      </Button>
+      {state.command && (
+        <pre className="rounded bg-bg-subtle p-2 font-mono text-[11px] whitespace-pre-wrap wrap-anywhere">{state.command}</pre>
+      )}
+      {node.kind === "variant" && (
+        <div className="space-y-2">
+          <Input
+            aria-label="Decision reason"
+            placeholder="Why? (required to park or reject)"
+            className="h-8"
+            value={state.reason}
+            onChange={(e) => dispatch({ type: "reason", value: e.target.value })}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate("winner")}>
+              Choose
+            </Button>
+            <Button size="sm" variant="outline" disabled={decide.isPending || !state.reason.trim()} onClick={() => decide.mutate("park")}>
+              Park
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={decide.isPending || !state.reason.trim()}
+              onClick={() => decide.mutate("dead_end")}
+            >
+              Dead end
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -68,6 +178,7 @@ function Inspector({
       </h3>
       <div className="space-y-2 wrap-anywhere">
         <Badge tone="accent">{kindOf(item).replace("_", " ")}</Badge>
+        {node?.externalRef && <span className="ml-2 font-mono text-[11px] text-fg-muted">{node.externalRef}</span>}
         <h2 className="text-base leading-snug font-semibold">{item.title}</h2>
         {"finding" in item ? (
           <>
@@ -102,6 +213,7 @@ function Inspector({
           </>
         )}
       </div>
+      {node && <NodeActions key={node.id} node={node} />}
       {node &&
         (
           [
@@ -148,6 +260,16 @@ function MindMap() {
   const { data: research = [] } = useQuery(q.research(id))
   const { data: sessions = [] } = useQuery(q.sessions(id))
   const { data: brief = [] } = useQuery(q.brief(id))
+  const { data: beads } = useQuery(q.beads(id))
+  const qc = useQueryClient()
+  const syncing = useMutation({
+    mutationFn: () => api.syncBeads(id),
+    onSuccess: (r) => {
+      toast.success("Beads synced · " + (r.created + r.updated + r.removed + r.edges) + " changes")
+      void qc.invalidateQueries({ queryKey: ["projects", id] })
+    },
+    onError: (e) => toast.error(e.message)
+  })
   const [selected, dispatch] = useReducer((_: string, a: { type: "select"; id: string }) => a.id, "")
   if (!graph) return <p>{error?.message ?? "Loading map…"}</p>
   const { cards, paths, width, height } = layout(graph, research)
@@ -194,6 +316,18 @@ function MindMap() {
               <Badge title={new Date(check.startedAt).toLocaleString()} tone={check.testStatus === "passed" ? "success" : "danger"}>
                 Last checks {check.testStatus}
               </Badge>
+            )}
+            {beads?.available && (
+              <Button
+                variant="outline"
+                className="h-7"
+                disabled={syncing.isPending}
+                onClick={() => syncing.mutate()}
+                title="Tasks and dependencies come from Beads; pull the latest from bd ready"
+              >
+                <RefreshCw className={syncing.isPending ? "animate-spin" : undefined} />
+                Sync Beads
+              </Button>
             )}
             <span className="text-xs text-fg-muted">
               {graph.nodes.length} nodes · {research.length} {research.length === 1 ? "finding" : "findings"}

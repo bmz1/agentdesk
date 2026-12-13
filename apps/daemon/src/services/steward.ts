@@ -1,5 +1,7 @@
 import { applyAssembly, assemblyInstructions, noteRef, references } from "./assembly"
 import { applyRefresh, refreshable, refreshInstructions } from "./sources"
+import { applyDecompose, compareInstructions, decomposeInstructions, saveComparison, variantFacts } from "./variants"
+import { researchItems } from "@agentdesk/db"
 import {
   shortRef,
   StewardPatch,
@@ -18,6 +20,7 @@ import { ChildProcessSpawner } from "effect/process"
 import { DaemonConfig } from "../config"
 import { BadRequest } from "../errors"
 import { newId } from "../util"
+import { Beads, touchedSince } from "./beads"
 import { ContextCompiler } from "./context-compiler"
 import { saveNode, graph, addEdge } from "./graph"
 import { HarnessSettings } from "./harness-settings"
@@ -122,6 +125,7 @@ const make = Effect.gen(function* () {
   const defaults = yield* HarnessSettings
   const projectService = yield* Projects
   const compiler = yield* ContextCompiler
+  const beads = yield* Beads
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const locks = new Map<string, Semaphore.Semaphore>()
   const execute = Effect.fn(
@@ -149,10 +153,35 @@ const make = Effect.gen(function* () {
         },
         ["steward", "intakes"]
       )
+      // Beads owns task state: read it before planning, and hand task changes back after.
+      const tracksTasks = body.job === "reconcile" || body.job === "decompose"
       const perform = Effect.gen(function* () {
+        if (tracksTasks) yield* beads.sync(projectId).pipe(Effect.catch((e) => Effect.logWarning("Beads sync failed", e)))
         const refreshing =
           body.job === "refresh_sources" ? yield* run(projectId, (db) => refreshable(db, projectId, body.sourceRefs)) : undefined
         if (refreshing && !refreshing.length) return yield* new BadRequest({ message: "No pinned references to refresh" })
+        if (body.job === "decompose" && !nodeId) return yield* new BadRequest({ message: "Decompose needs a nodeId" })
+        if (body.job === "compare" && new Set(body.compareNodeIds ?? []).size < 2)
+          return yield* new BadRequest({ message: "Compare needs at least two variants" })
+        const comparing =
+          body.job === "compare"
+            ? yield* run(projectId, (db) => db).pipe(Effect.flatMap((db) => variantFacts(db, projectId, [...new Set(body.compareNodeIds)])))
+            : undefined
+        const variants = comparing
+          ? yield* run(projectId, (db) =>
+              comparing.facts.map(({ fact, patch }, i) => ({
+                ...fact,
+                summary: comparing.nodes[i]!.summary,
+                outcomeReason: comparing.nodes[i]!.outcomeReason,
+                findings: db
+                  .select({ title: researchItems.title, finding: researchItems.finding })
+                  .from(researchItems)
+                  .where(eq(researchItems.nodeId, fact.nodeId))
+                  .all(),
+                diff: patch
+              }))
+            )
+          : undefined
         const adapter = yield* registry.get(harness)
         const context = yield* compiler.preview(projectId, nodeId ?? undefined, delta?.session.cwd)
         const cwd = delta?.session.cwd ?? p.repoPath
@@ -188,6 +217,7 @@ const make = Effect.gen(function* () {
           ...(body.job === "consolidate"
             ? consolidationEvidence(db, projectId)
             : { brief: currentBrief(db, projectId).map((b) => ({ id: shortRef("b", b.id), text: b.text })) }),
+          ...(variants && { variants }),
           ...(refreshing && {
             sources: refreshing.map((s) => ({ kind: s.kind, ref: s.ref, title: s.title, previousSnapshot: s.rawSnapshot.slice(0, 6000) }))
           })
@@ -220,7 +250,11 @@ const make = Effect.gen(function* () {
                 ? "\n" + consolidateInstructions
                 : refreshing
                   ? "\n" + refreshInstructions
-                  : "") +
+                  : comparing
+                    ? "\n" + compareInstructions
+                    : body.job === "decompose"
+                      ? "\n" + decomposeInstructions
+                      : "") +
             "\n" +
             redactSecrets(JSON.stringify(evidence))
         )
@@ -231,8 +265,11 @@ const make = Effect.gen(function* () {
             if (!intake && !refreshing && patch.upsertSources?.length)
               throw new BadRequest({ message: "Sources cannot be changed by this job" })
             const consolidating = body.job === "consolidate"
-            if (consolidating && (patch.upsertNodes?.length || patch.addEdges?.length))
-              throw new BadRequest({ message: "Consolidation cannot change the graph" })
+            if ((consolidating || comparing) && (patch.upsertNodes?.length || patch.addEdges?.length))
+              throw new BadRequest({ message: "This job cannot change the graph" })
+            if (comparing && patch.briefOps?.length) throw new BadRequest({ message: "Comparison cannot edit the brief" })
+            if (!comparing && patch.comparison) throw new BadRequest({ message: "Only compare returns a comparison" })
+            if (comparing && !patch.comparison) throw new BadRequest({ message: "Compare returned no comparison" })
             if (!consolidating && patch.summarizeTimeline?.length)
               throw new BadRequest({ message: "Only consolidation summarizes the timeline" })
             if (intake && (patch.retireResearch?.length || patch.confirmResearch?.length))
@@ -243,15 +280,27 @@ const make = Effect.gen(function* () {
             if (consolidating) mutationsCount += pruneHarmfulBrief(db, projectId, finishedAt)
             if (refreshing)
               mutationsCount += applyRefresh(db, projectId, patch.upsertSources ?? [], new Set(refreshing.map((s) => s.ref)), finishedAt)
+            if (comparing) {
+              saveComparison(
+                db,
+                projectId,
+                comparing.facts.map((f) => f.fact),
+                patch.comparison!,
+                id,
+                finishedAt
+              )
+              mutationsCount++
+            }
+            if (body.job === "decompose") mutationsCount += applyDecompose(db, projectId, nodeId!, patch)
             if (!intake) {
               mutationsCount += applyBriefOps(db, projectId, patch.briefOps ?? [], "steward", finishedAt)
-              for (const n of patch.upsertNodes ?? []) {
+              for (const n of body.job === "decompose" ? [] : (patch.upsertNodes ?? [])) {
                 if (tests && tests.code !== 0 && (n.status === "done" || n.status === "merged"))
                   throw new BadRequest({ message: "Cannot verify completion while project tests are failing" })
                 saveNode(db, projectId, n, n.id)
                 mutationsCount++
               }
-              for (const e of patch.addEdges ?? []) {
+              for (const e of body.job === "decompose" ? [] : (patch.addEdges ?? [])) {
                 addEdge(db, projectId, e)
                 mutationsCount++
               }
@@ -308,12 +357,15 @@ const make = Effect.gen(function* () {
                 title: body.job + " completed",
                 detail: mutationsCount + " changes"
               })
-            return db.update(runs).set({ status: "completed", mutationsCount, finishedAt, usage }).where(eq(runs.id, id)).returning().get()
+            return {
+              row: db.update(runs).set({ status: "completed", mutationsCount, finishedAt, usage }).where(eq(runs.id, id)).returning().get(),
+              touched: tracksTasks ? touchedSince(db, projectId, finishedAt) : undefined
+            }
           },
-          ["graph", "research", "projects", "brief", "timeline", "steward", "sessions", "sources", "intakes"]
+          ["graph", "research", "projects", "brief", "timeline", "steward", "sessions", "sources", "intakes", "comparisons"]
         )
       })
-      const result = yield* perform.pipe(
+      const { row: result, touched } = yield* perform.pipe(
         Effect.onExit((exit) =>
           exit._tag === "Failure"
             ? run(
@@ -333,6 +385,7 @@ const make = Effect.gen(function* () {
             : Effect.void
         )
       )
+      if (touched) yield* beads.push(projectId, touched).pipe(Effect.catch((e) => Effect.logWarning("Beads push failed", e)))
       yield* compiler.refresh(projectId)
       return result
     },
@@ -347,8 +400,8 @@ const make = Effect.gen(function* () {
   const trigger = (id: string, b: TriggerStewardBody, reason: StewardTrigger = "manual", sessionId?: string) => {
     return serialize(id)(
       Effect.gen(function* () {
-        if (b.job === "reconcile" || b.job === "consolidate" || b.job === "refresh_sources") return [yield* execute(id, b, reason)]
-        if (b.job !== "digest") return yield* new BadRequest({ message: "Expected digest, reconcile, consolidate or refresh_sources" })
+        if (b.job !== "digest" && b.job !== "assemble") return [yield* execute(id, b, reason)]
+        if (b.job !== "digest") return yield* new BadRequest({ message: "Submit context through an intake to assemble it" })
         const rows = yield* run(id, (db) =>
           db
             .select()

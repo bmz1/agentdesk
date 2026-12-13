@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { harnesses, hook, installHooks, repoRoot } from "./hooks"
@@ -8,11 +9,17 @@ import type {
   Project,
   CompiledContext,
   MemoryRecord,
+  Comparison,
+  LaunchPlan,
+  ProjectNode,
+  Workspace,
   PinnedSource,
   ResearchItem,
   TimelineEvent,
-  StewardRun
+  StewardRun,
+  BeadsSyncResult
 } from "@agentdesk/contracts"
+import { shortRef } from "@agentdesk/contracts"
 import { Cause, Console, Effect, Option, Stream } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import pkg from "../package.json" with { type: "json" }
@@ -20,6 +27,14 @@ import { CliEnv, Connection, Daemon } from "./client"
 import { CliFailure, Exit, fail } from "./errors"
 import { serveMcp } from "./mcp"
 import { INSTRUCTIONS, installSkill, SKILL_FILE, skillStatus } from "./skill"
+
+/** Run a command attached to this terminal and resolve with its exit code. */
+const runInherited = (command: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string | undefined>) =>
+  new Promise<number>((resolve) => {
+    const child = spawn(command, args, { cwd, env, stdio: "inherit" })
+    child.once("error", () => resolve(127))
+    child.once("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)))
+  })
 
 const json = Flag.Boolean("json").pipe(Flag.withDescription("Machine-readable output"), Flag.withDefault(false))
 
@@ -324,9 +339,20 @@ const sync = Command.make("sync", {}, () =>
     const { d, base } = yield* current
     const trigger = (job: string) => d.post<StewardRun[]>(base + "/steward?trigger=cli", { job })
     const runs = [...(yield* trigger("digest")), ...(yield* trigger("reconcile"))]
-    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+    // Reconcile already exchanged tasks with Beads; this reports the final state.
+    const beads = yield* d.post<BeadsSyncResult>(base + "/beads/sync", {})
+    yield* emit({ runs, beads }, () => [
+      ...runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"),
+      beads.status.available
+        ? "beads (" +
+          beads.status.binary!.split("/").pop() +
+          ") · " +
+          (beads.created + beads.updated + beads.removed + beads.edges) +
+          " changes"
+        : "beads off · " + beads.status.reason
+    ])
   })
-).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
+).pipe(Command.withDescription("Digest new activity, reconcile with Git and sync Beads tasks"), Command.provide(Daemon.layer))
 
 const sourceKinds = ["jira", "confluence", "slack", "github", "linear", "url"] as const
 const inferKind = (ref: string): (typeof sourceKinds)[number] =>
@@ -418,6 +444,126 @@ const refreshSources = Command.make("refresh", { refs: Argument.String("ref").pi
   })
 ).pipe(Command.withDescription("Re-read pinned sources through your harness and flag drift"), Command.provide(Daemon.layer))
 
+const harnessFlag = Flag.Literals("harness", ["claude", "codex", "opencode", "antigravity"] as const).pipe(Flag.optional)
+const node = Argument.String("node").pipe(Argument.withDescription("Node ref (n:…), id or id prefix"))
+const nodePath = (base: string, ref: string) => base + "/nodes/" + encodeURIComponent(ref)
+const quote = (s: string) => (/^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'")
+
+const fork = Command.make(
+  "fork",
+  {
+    node,
+    title: Flag.String("title"),
+    summary: Flag.String("summary").pipe(Flag.optional),
+    from: Flag.String("from").pipe(Flag.withDescription("Base branch or commit (default: the source's base)"), Flag.optional),
+    harness: harnessFlag
+  },
+  ({ node, title, summary, from, harness }) =>
+    Effect.gen(function* () {
+      const { d, base } = yield* current
+      const r = yield* d.post<{ node: ProjectNode; workspace: Workspace }>(nodePath(base, node) + "/fork", {
+        title,
+        summary: Option.getOrUndefined(summary),
+        from: Option.getOrUndefined(from),
+        harness: Option.getOrUndefined(harness)
+      })
+      yield* emit(r, () => ["Forked " + shortRef("n", r.node.id) + " " + r.node.title, r.workspace.branch + "  " + r.workspace.path])
+    })
+).pipe(Command.withDescription("Fork a sibling variant into its own worktree from the same base"), Command.provide(Daemon.layer))
+
+const decide = Command.make(
+  "decide",
+  {
+    node,
+    winner: Flag.Boolean("winner").pipe(Flag.withDefault(false)),
+    park: Flag.String("park").pipe(Flag.withDescription("Park with a reason"), Flag.optional),
+    deadEnd: Flag.String("dead-end").pipe(Flag.withDescription("Reject with a reason"), Flag.optional),
+    reason: Flag.String("reason").pipe(Flag.optional)
+  },
+  ({ node, winner, park, deadEnd, reason }) =>
+    Effect.gen(function* () {
+      const chosen = [winner && "winner", Option.isSome(park) && "park", Option.isSome(deadEnd) && "dead_end"].filter(Boolean)
+      if (chosen.length !== 1) return yield* fail('Pass exactly one of --winner, --park "<reason>" or --dead-end "<reason>"', Exit.usage)
+      const { d, base } = yield* current
+      const row = yield* d.post<ProjectNode>(nodePath(base, node) + "/decide", {
+        outcome: chosen[0],
+        reason: Option.getOrUndefined(Option.orElse(park, () => Option.orElse(deadEnd, () => reason)))
+      })
+      yield* emit(row, () => [row.title + " · " + row.status + (row.outcomeReason ? " · " + row.outcomeReason : "")])
+    })
+).pipe(Command.withDescription("Record a variant's outcome and why"), Command.provide(Daemon.layer))
+
+const launch = Command.make(
+  "launch",
+  {
+    node,
+    harness: harnessFlag,
+    printCmd: Flag.Boolean("print-cmd").pipe(Flag.withDescription("Print one shell line instead of running it"), Flag.withDefault(false)),
+    terminal: Flag.String("terminal").pipe(
+      Flag.withDescription("Shell template to open a terminal, with {cwd} and {cmd} (default: $AGENTDESK_TERMINAL, else this shell)"),
+      Flag.optional
+    )
+  },
+  ({ node, harness, printCmd, terminal }) =>
+    Effect.gen(function* () {
+      const { d, base } = yield* current
+      const { env } = yield* CliEnv
+      const plan = yield* d.post<LaunchPlan>(nodePath(base, node) + "/launch", { harness: Option.getOrUndefined(harness) })
+      const vars = Object.entries(plan.env).map(([k, v]) => k + "=" + quote(v))
+      const cmd = [...vars, ...plan.command.map(quote)].join(" ")
+      const line = "cd " + quote(plan.cwd) + " && " + cmd
+      const template = Option.getOrUndefined(terminal) ?? env.AGENTDESK_TERMINAL
+      if (printCmd) return yield* emit({ ...plan, shell: line }, () => [line])
+      if (template) {
+        const script = template.replaceAll("{cwd}", quote(plan.cwd)).replaceAll("{cmd}", quote(cmd))
+        const code = yield* Effect.promise(() => runInherited("sh", ["-c", script], plan.cwd, env))
+        return yield* code === 0
+          ? emit(plan, () => ["Opened " + plan.harness + " in " + plan.cwd])
+          : fail("Terminal command failed", Exit.failed)
+      }
+      const code = yield* Effect.promise(() => runInherited(plan.command[0]!, plan.command.slice(1), plan.cwd, { ...env, ...plan.env }))
+      if (code !== 0) return yield* fail(plan.harness + " exited with " + code, Exit.failed)
+    })
+).pipe(
+  Command.withDescription("Open the node's worktree in a harness, with context and session attribution"),
+  Command.provide(Daemon.layer)
+)
+
+const compare = Command.make("compare", { nodes: Argument.String("node").pipe(Argument.variadic({ min: 2 })) }, ({ nodes }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    yield* d.post<StewardRun[]>(base + "/steward?trigger=cli", { job: "compare", compareNodeIds: nodes })
+    const [c] = yield* d.get<Comparison[]>(base + "/comparisons")
+    const title = (id: string) => c!.facts.find((f) => f.nodeId === id)?.title ?? id
+    yield* emit(c, () => [
+      c!.summary,
+      ...c!.facts.map(
+        (f) =>
+          "  " +
+          f.title +
+          " · " +
+          f.files.length +
+          " files +" +
+          f.additions +
+          " −" +
+          f.deletions +
+          (f.overlap.length ? " · overlaps " + f.overlap.join(", ") : "") +
+          (f.testStatus ? " · tests " + f.testStatus : "")
+      ),
+      ...c!.criteria.flatMap((r) => [r.name + ":", ...r.cells.map((cell) => "  " + title(cell.nodeId) + ": " + cell.assessment)]),
+      ...(c!.recommendation ? ["Recommendation: " + c!.recommendation] : [])
+    ])
+  })
+).pipe(Command.withDescription("Compare two or more variants side by side"), Command.provide(Daemon.layer))
+
+const decompose = Command.make("decompose", { node }, ({ node }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const runs = yield* d.post<StewardRun[]>(base + "/steward?trigger=cli", { job: "decompose", nodeId: node })
+    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+  })
+).pipe(Command.withDescription("Break a goal or task into dependency-linked child tasks"), Command.provide(Daemon.layer))
+
 const consolidate = Command.make("consolidate", {}, () =>
   Effect.gen(function* () {
     const { d, base } = yield* current
@@ -455,6 +601,11 @@ export const app = root.pipe(
     source,
     refreshSources,
     sync,
+    fork,
+    launch,
+    decide,
+    compare,
+    decompose,
     consolidate,
     mcp,
     status,

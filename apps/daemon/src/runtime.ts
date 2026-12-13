@@ -10,6 +10,8 @@ import { Timeline } from "./services/timeline"
 import { Research } from "./services/research"
 import { Memory } from "./services/memory"
 import { Sources } from "./services/sources"
+import { Variants } from "./services/variants"
+import { Beads } from "./services/beads"
 import { ContextCompiler } from "./services/context-compiler"
 import { Database } from "./services/database"
 import { HarnessSettings } from "./services/harness-settings"
@@ -42,8 +44,8 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
     HarnessesLive(options.adapters),
     Maintenance.layer
   ).pipe(Layer.provideMerge(infra))
-  const compiler = ContextCompiler.layer.pipe(Layer.provideMerge(core))
-  const steward = Steward.layer.pipe(Layer.provideMerge(compiler))
+  const compiler = Layer.merge(ContextCompiler.layer, Beads.layer).pipe(Layer.provideMerge(core))
+  const steward = Layer.merge(Steward.layer, Variants.layer).pipe(Layer.provideMerge(compiler))
   return Layer.merge(Observer.layer, Intakes.layer).pipe(Layer.provideMerge(steward))
 }
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
-import { ArrowUp, ChevronRight, GitBranch, History, Library, Network, Plus, LoaderCircle, TriangleAlert } from "lucide-react"
+import { ArrowUp, ChevronRight, GitBranch, History, Library, Network, Plus, LoaderCircle, TriangleAlert, Columns2 } from "lucide-react"
 import { useReducer } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -138,7 +138,8 @@ function ProjectDetail() {
           [
             { to: "/projects/$projectId/map", title: "Mind map", icon: Network },
             { to: "/projects/$projectId/timeline", title: "Timeline", icon: History },
-            { to: "/projects/$projectId/research", title: "Research", icon: Library }
+            { to: "/projects/$projectId/research", title: "Research", icon: Library },
+            { to: "/projects/$projectId/compare", title: "Compare", icon: Columns2 }
           ] as const
         ).map(({ to, title, icon: Icon }) => (
           <Link
