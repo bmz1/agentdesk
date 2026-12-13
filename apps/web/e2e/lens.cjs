@@ -45,7 +45,7 @@ async function run() {
   assert.deepEqual(await api("/projects"), [])
   assert((await fetch(url)).ok)
   save("doctor", { info, revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() })
-  browser = await chromium.launch()
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
   context = await browser.newContext({ viewport: { width: 1330, height: 860 } })
   page = await context.newPage()
   page.on("pageerror", (e) => report.errors.push(e.message))
