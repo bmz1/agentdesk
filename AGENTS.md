@@ -2,41 +2,36 @@
 
 ## Project Structure & Module Organization
 
-AgentDesk is a pnpm workspace with an Electron desktop and an independent Node.js daemon built with Effect.
+AgentDesk is a Bun workspace: a local Node.js daemon built with Effect, a CLI, and a browser companion. See [REWRITE.md](REWRITE.md) for the product plan and [docs/memory.md](docs/memory.md) for the memory model.
 
-- `apps/desktop/src/main` and `src/preload`: Electron lifecycle and IPC bridge.
-- `apps/desktop/src/renderer`: React routes, feature components, and client state; desktop assets live in `apps/desktop/resources`.
-- `apps/daemon/src`: Hono HTTP/SSE transport, Effect services, and runtime layers.
-- `apps/cli/src`: the `agentdesk` command line client (plain TypeScript, no runtime dependencies; stable exit codes).
-- `packages/`: shared contracts, SQLite schema/migrations, harness adapters, Git operations, and the workflow engine.
-- `workflows/`, `prompts/`, and `docs/`: workflow definitions, agent prompts, and architecture/operations documentation.
-- Tests live in each package’s `test/` directory; browser and native desktop journeys live in `apps/desktop/e2e/`.
+- `apps/daemon/src`: Hono HTTP/SSE transport, Effect services (projects, graph, research, brief, Steward, context compiler, observer) and runtime layers.
+- `apps/cli/src`: the `agentdesk` command line client, harness hooks and the stdio MCP server (stable exit codes).
+- `apps/web/src`: the browser companion (Vite, React, TanStack Router and Query) served by the daemon.
+- `packages/`: shared contracts, SQLite schema and migrations, harness adapters and Git operations.
+- Tests live in each package's `test/` directory; the browser walkthrough is `apps/web/e2e/lens.cjs`.
 
 ## Build, Test, and Development Commands
 
-Use Node.js 22+ and pnpm 10.28.0.
+Use Bun 1.4+ and Node.js 22+ (see `mise.toml`).
 
-- `pnpm install`: install workspace dependencies.
-- `pnpm dev:daemon`: start the daemon with source watching.
-- `pnpm dev:desktop`: run Electron; it discovers or starts a daemon.
-- `pnpm dev:web`: run the browser renderer against a daemon.
-- `pnpm seed:demo`: populate demo work using the mock harness.
-- `pnpm format`: format the workspace with oxfmt (`pnpm format:check` verifies without writing).
-- `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`: check formatting, run oxlint, workspace typechecks, tests, and production builds; these are CI checks.
-- `pnpm e2e`: exercise the renderer with Playwright and an isolated daemon. First install Chromium with `pnpm --filter @agentdesk/desktop exec playwright install chromium`.
-- `pnpm --filter @agentdesk/desktop e2e:native`: verify the macOS Dock badge after building.
+- `bun install`: install workspace dependencies.
+- `bun run dev:daemon`: start the daemon with source watching.
+- `bun run dev:web`: run the companion against a daemon.
+- `bun run format` / `bun run format:check`: format with oxfmt or verify.
+- `bun run lint`, `bun run typecheck`, `bun run test`, `bun run build`: oxlint, workspace typechecks, Vitest and production builds; these and `format:check` are the CI checks.
+- `bun run e2e`: after `bun run build`, drive the companion in Chromium against an isolated daemon and the mock Steward.
 
 ## Coding Style & Naming Conventions
 
-Use strict TypeScript, ES modules, two-space indentation, double quotes, and no semicolons; run `pnpm format` before committing. Use kebab-case filenames, PascalCase React components, and camelCase functions. `oxfmt` (`.oxfmtrc.json`, 140 columns) formats the code and `oxlint` (`.oxlintrc.json`) lints the workspace and enforces React hook rules in the renderer.
+Use strict TypeScript, ES modules, two-space indentation, double quotes, and no semicolons; run `bun run format` before committing. Use kebab-case filenames, PascalCase React components, and camelCase functions. `oxfmt` (`.oxfmtrc.json`, 140 columns) formats the code and `oxlint` (`.oxlintrc.json`) lints the workspace and enforces React hook rules in the renderer.
 
-In React, derive values during render and handle user actions in event handlers; reserve `useEffect` for syncing with systems outside React (subscriptions, timers, the DOM, IPC). Use `useEffectEvent` instead of "latest ref" patterns. `react/set-state-in-effect` is an error; suppress it only with a reason.
+In React, derive values during render and handle user actions in event handlers. In `apps/web/src`, `useState` and `useEffect` are lint errors: use `useReducer`, TanStack Query, Zustand and `useSyncExternalStore`.
 
 Keep HTTP handlers thin and business logic in Effect services. Define shared API schemas in `packages/contracts`. Use TanStack Query for server state and Zustand for local preferences. Add migrations; never rewrite released migrations.
 
 ## Testing Guidelines
 
-Use Vitest and `@effect/vitest`; name tests `*.test.ts`. Run focused checks with `pnpm exec vitest run <path>`. Cover behavior, failure paths, persistence, and permission boundaries. No numerical coverage threshold is configured. Real CLI smoke tests require authenticated harnesses: `AGENTDESK_SMOKE=claude,codex,opencode pnpm test:smoke`; `pnpm test:permissions` with the same variable checks every permission mode against the real harnesses.
+Use Vitest and `@effect/vitest`; name tests `*.test.ts`. Run focused checks with `bunx vitest run <path>`. Cover behavior, failure paths, persistence, and permission boundaries. Steward tests use the mock harness with scripted `stewardResponse` patches; never call real providers in tests.
 
 ## Commit & Pull Request Guidelines
 

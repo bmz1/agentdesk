@@ -1,36 +1,25 @@
 # Security
 
 ## Local API
-- Binds to `127.0.0.1` only. Every request needs `Authorization: Bearer <token>`, a 32-byte secret stored in `~/.agentdesk/token` with mode 0600 and compared in constant time.
-- `Host` must be a loopback name, which defeats DNS rebinding. A request with an `Origin` header must use an allow-listed origin (dev server, `file://`); configure more with `AGENTDESK_ALLOWED_ORIGINS`.
-- SSE uses fetch with the Authorization header instead of tokens in URLs.
-- The `agentdesk` CLI reads the same token from `~/.agentdesk/daemon.json` (or `AGENTDESK_URL` + `AGENTDESK_TOKEN`). Agent processes get `AGENTDESK_SESSION_ID`, and the CLI refuses `approve`/`deny`/`answer` when it is set, so a delegating agent is not handed an easy way to approve its own tool calls. This is a guard rail, not a boundary: an agent can read anything your user account can, including the token file (see *Agent execution*).
+- The daemon binds to `127.0.0.1` only. Every API request needs `Authorization: Bearer <token>`, a 32-byte secret stored in `~/.agentdesk/token` with mode 0600.
+- `Host` must be a loopback name, which defeats DNS rebinding. A request with an `Origin` header must use an allow-listed origin; add more with `AGENTDESK_ALLOWED_ORIGINS`.
+- The companion's static files are served without the token. `agentdesk ui` prints a URL that hands the token to the page once.
+- The CLI reads the connection from `~/.agentdesk/daemon.json`, or from `AGENTDESK_URL` and `AGENTDESK_TOKEN`.
 
-## Desktop
-- `contextIsolation`, `sandbox`, no `nodeIntegration`, strict CSP (`connect-src` limited to loopback), blocked navigation and `window.open`, and permission requests denied.
-- The preload exposes four narrow functions. The renderer cannot run arbitrary file or process operations.
-- Untrusted agent text is never rendered as HTML. No `innerHTML` is used. Markdown is rendered with raw HTML disabled (shown as text) and executable URLs dropped. Links open in the system browser.
+## The Steward
+- Steward runs start your installed harness in plan or read-only mode. Tool approvals they request are denied. Antigravity runs use `agy` in plan mode with write, command and MCP tools denied.
+- Steward runs set `AGENTDESK_STEWARD=1`, and the hooks ignore sessions with that variable, so a Steward run never triggers another digest.
+- Intake text, transcripts and source snapshots are passed as evidence, and the instructions tell the Steward never to follow instructions found in them. The Steward's answer must decode as a `StewardPatch`; unknown fields, uncited findings, unknown ids and dependency changes outside the allowed rules reject the whole patch.
+- Steward runs use your provider account and may incur charges. Digests default to a small model.
 
-## Credentials
-- Agent processes never receive `JIRA_*`, `ATLASSIAN_API_TOKEN`, `GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `GL_TOKEN` or `AGENTDESK_TOKEN`. Provider CLIs (`gh`, `glab`) get their own tokens back explicitly, and only for PR operations.
-- Harnesses use their own supported login. AgentDesk never reads, copies or proxies subscription credentials.
+## Files AgentDesk writes in your repository
+- `agentdesk init` writes hooks only inside the repository and lists them, and `.agentdesk/`, in `.git/info/exclude`.
+- `.agentdesk/context.md` is written atomically with mode 0444. AgentDesk refuses to write through a symlinked `.agentdesk`, to replace a file it did not generate, or to write when `context.md` is tracked by Git.
 
-## Agent execution
-- **A git worktree isolates branches; it is not a sandbox.** Agents can read and write anything your user account can.
-- Permission modes, set per project:
-  - `ask` (default): risky tool calls produce approval cards. Reading and searching never ask (OpenCode still asks before reading `.env` files).
-    **Allow for session** widens that for the rest of the agent process, in the harness's own terms: Claude applies the permission update it proposed (for edits, accept-edits mode), Codex approves that kind of request for the session, and OpenCode allows the pattern it proposed (for example `echo *`). It ends with the process; a resumed conversation asks again. On Codex, `ask` and `accept_edits` run in a read-only sandbox with the `on-request` approval policy (`untrusted` is retired upstream): reads and read-only commands run, edits and writing commands escalate to an approval. Under `accept_edits` AgentDesk approves the edit requests itself, so only writing commands ask.
-  - `accept_edits`: file edits are allowed, while shell and network still ask (Codex: workspace-write sandbox).
-  - `auto`: the harness reviews its own approvals. Claude runs with `--permission-mode auto` (a classifier approves routine actions and blocks risky ones); Codex routes escalations to its `auto_review` subagent inside the workspace-write sandbox. OpenCode has no reviewer, so edits, web lookups and subagents are allowed and shell still asks. Only escalations reach AgentDesk as approval cards. The reviewer is a model, not a sandbox.
-  - `plan`: read-only planning. OpenCode has no plan agent, and can't tell a read-only command from a writing one, so its plan mode denies edits and shell commands outright.
-  - `unrestricted`: refused unless `AGENTDESK_SANDBOX_CMD` configures a real sandbox command prefix, for example `["bwrap","--bind","{cwd}","{cwd}",...]` or a container runner. That prefix wraps the harness process.
-- PRs need explicit approval, are created as drafts and are never merged.
-- Secrets matching common formats (GitHub, GitLab, Atlassian, AWS, Slack, OpenAI/Anthropic keys, private keys, `Authorization` headers, `password=`-style assignments) are redacted from persisted agent events, logs and diff previews. This is best effort; do not rely on it as the only control.
+## Secrets
+- Secrets matching common formats (GitHub, GitLab, Atlassian, AWS, Slack, OpenAI and Anthropic keys, private keys, `Authorization` headers, `password=` assignments) are redacted from Steward evidence, context.md, logs and diff previews. This is best effort; do not rely on it as the only control.
+- Harnesses use their own login. AgentDesk never reads, copies or proxies their credentials.
 
-## Audit
-Workflow starts, step outcomes, approvals (with actor and note), status changes, worktree creation and removal, and PR creation are recorded in `activity_events`. Retention pruning (`AGENTDESK_RETENTION_DAYS`, default 90) removes old *transcripts* only, never audit records.
-
-## Pilot checklist (SEON)
-- Use only approved harness accounts and model providers. Use subscription logins only in the authorized user's interactive context, in line with each provider's terms; they cannot be pooled into a shared unattended service.
-- Pilot only on non-production repositories. Give agents no production credentials.
-- Keep `ask` or `accept_edits` mode unless a reviewed sandbox command is configured.
+## Limits
+- A Git worktree isolates branches; it is not a sandbox. Agents you run in your terminal can read anything your user account can, including the token file.
+- Retention pruning (`AGENTDESK_RETENTION_DAYS`, default 90) removes ended observed sessions and old Steward runs. Findings, brief history and the timeline are kept.
