@@ -1,11 +1,13 @@
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { NodeServices } from "@effect/platform-node"
+import { Console, Effect, Layer } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
-import { makeRepo, startTestDaemon, waitFor } from "../../daemon/test/helpers"
-import { CliError, Exit, makeClient } from "../src/client"
-import { resolveOne } from "../src/commands"
-import { run } from "../src/main"
+import { makeRepo, startTestDaemon } from "../../daemon/test/helpers"
+import { CliEnv, sseParser } from "../src/client"
+import { program, resolveOne } from "../src/commands"
+import { CliFailure, Exit } from "../src/errors"
 import { SKILL_FILE } from "../src/skill"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -13,21 +15,32 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!()
 })
 
-const cli = (url: string, env: NodeJS.ProcessEnv = {}, cwd = process.cwd()) => {
+/** Runs the real CLI program in-process with a captured console and the given environment. */
+const cli = (env: Record<string, string | undefined>, cwd = process.cwd(), stdin = "") => {
   return async (...argv: Array<string>) => {
     const stdout: Array<string> = []
     const stderr: Array<string> = []
-    const code = await run(argv, {
-      stdout: (l) => stdout.push(l),
-      stderr: (l) => stderr.push(l),
-      env,
-      cwd,
-      signal: new AbortController().signal,
-      client: () => makeClient({ url, token: "test-token" })
-    })
+    const console: Console.Console = {
+      ...globalThis.console,
+      log: (...args: ReadonlyArray<unknown>) => void stdout.push(args.join(" ")),
+      error: (...args: ReadonlyArray<unknown>) => void stderr.push(args.join(" "))
+    }
+    const code = await Effect.runPromise(
+      program(argv).pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, Layer.succeed(CliEnv, { env, cwd, stdin }))),
+        Effect.provideService(Console.Console, console)
+      )
+    )
     return { code, stdout: stdout.join("\n"), stderr: stderr.join("\n"), json: () => JSON.parse(stdout.join("\n")) }
   }
 }
+
+/** Points the CLI at `url` without touching the user's ~/.agentdesk. */
+const daemonEnv = (url: string) => ({
+  AGENTDESK_URL: url,
+  AGENTDESK_TOKEN: "test-token",
+  AGENTDESK_HOME: mkdtempSync(join(tmpdir(), "agentdesk-home-"))
+})
 
 describe("target resolution", () => {
   const items = [
@@ -35,118 +48,160 @@ describe("target resolution", () => {
     { id: "abcd5678", key: "WEB" },
     { id: "ffff0000", key: "OPS" }
   ]
+  const resolve = (query: string, key?: (i: (typeof items)[number]) => string) => Effect.runSync(resolveOne("project", query, items, key))
+  const failure = (query: string) => Effect.runSync(Effect.flip(resolveOne("project", query, items)))
+
   it("prefers exact ids, then keys, then unique prefixes of 4+ characters", () => {
-    expect(resolveOne("project", "ffff0000", items, (i) => i.key).id).toBe("ffff0000")
-    expect(resolveOne("project", "web", items, (i) => i.key).id).toBe("abcd5678")
-    expect(resolveOne("project", "ffff", items).id).toBe("ffff0000")
+    expect(resolve("ffff0000", (i) => i.key).id).toBe("ffff0000")
+    expect(resolve("web", (i) => i.key).id).toBe("abcd5678")
+    expect(resolve("ffff").id).toBe("ffff0000")
   })
   it("fails with exit 3 and lists the matches when ambiguous or missing", () => {
-    const err = (() => {
-      try {
-        resolveOne("project", "abcd", items)
-      } catch (e) {
-        return e as CliError
-      }
-    })()
-    expect(err?.code).toBe(Exit.target)
-    expect(err?.details).toEqual({ matches: ["abcd1234", "abcd5678"] })
-    expect(() => resolveOne("project", "ff", items)).toThrow(/No project/)
+    const ambiguous = failure("abcd")
+    expect(ambiguous).toBeInstanceOf(CliFailure)
+    expect(ambiguous.code).toBe(Exit.target)
+    expect(ambiguous.details).toEqual({ matches: ["abcd1234", "abcd5678"] })
+    expect(failure("ff").message).toMatch(/No project/)
+  })
+})
+
+describe("server-sent events parser", () => {
+  it("joins chunks, multi-line data and CRLF, and drops ready events", () => {
+    const parse = sseParser()
+    expect(parse("event: ready\ndata: {}\n\nevent: notice\r\ndata: a")).toEqual([])
+    expect(parse("\ndata: b\n\n")).toEqual([{ event: "notice", data: "a\nb" }])
   })
 })
 
 describe("agentdesk CLI", () => {
   it("prints usage with exit 2 for bad command lines", async () => {
-    const run = cli("http://127.0.0.1:9")
-    expect((await run()).code).toBe(Exit.usage)
-    expect((await run("frobnicate")).code).toBe(Exit.usage)
-    expect((await run("show")).code).toBe(Exit.usage)
-    expect((await run("ls", "--bogus")).code).toBe(Exit.usage)
+    const exec = cli(daemonEnv("http://127.0.0.1:9"))
+    expect((await exec()).code).toBe(Exit.usage)
+    expect((await exec("frobnicate")).code).toBe(Exit.usage)
+    const badFlag = await exec("status", "--bogus")
+    expect(badFlag.code).toBe(Exit.usage)
+    expect(badFlag.stderr).toMatch(/--bogus/)
   })
 
-  it("exits 4 when no daemon answers", async () => {
-    const r = await cli("http://127.0.0.1:9")("ls", "--json")
+  it("exits 4 when no daemon answers or none is discovered", async () => {
+    const r = await cli(daemonEnv("http://127.0.0.1:9"))("status", "--json")
     expect(r.code).toBe(Exit.unreachable)
     expect(r.json()).toMatchObject({ exitCode: Exit.unreachable })
+
+    const missing = await cli({ AGENTDESK_HOME: mkdtempSync(join(tmpdir(), "agentdesk-home-")) })("projects")
+    expect(missing.code).toBe(Exit.unreachable)
+    expect(missing.stderr).toMatch(/No AgentDesk daemon found/)
   })
 
-  it("starts a thread, waits on approvals (exit 5) and turns, and sends follow-ups", async () => {
+  it("returns status, registered projects, and the local Companion Lens URL", async () => {
     const { daemon, api } = await startTestDaemon()
     cleanups.push(daemon.stop)
     const repo = makeRepo()
     const project = await api.post("/projects", { name: "Cli App", repoPath: repo, defaultHarness: "mock" })
-    const run = cli(daemon.url, {}, repo)
+    const exec = cli(daemonEnv(daemon.url), repo)
 
-    // The project comes from the working directory; the mock agent asks before writing.
-    const started = await run("new", "write notes", "--wait", "--json")
-    expect(started.code).toBe(Exit.blocked)
-    const { session } = started.json()
-    expect(session.state).toBe("waiting_for_approval")
-    expect(session.statusDetail).toMatch(/^Needs approval/)
+    const info = await exec("status", "--json")
+    expect(info.code).toBe(Exit.ok)
+    expect(info.json()).toMatchObject({ activeStewardRuns: 0, observedSessions: 0 })
 
-    const listed = await run("ls", "--attention", "--json")
-    expect(listed.json().map((s: { id: string }) => s.id)).toContain(session.id)
+    const listed = await exec("--json", "projects")
+    expect(listed.code).toBe(Exit.ok)
+    expect(listed.json().map((p: { id: string }) => p.id)).toContain(project.id)
 
-    // Agents cannot decide approvals, even with the CLI at hand.
-    const pending = (await run("approvals", "--json")).json()
-    expect(pending).toHaveLength(1)
-    const refused = await cli(daemon.url, { AGENTDESK_SESSION_ID: session.id })("approve", pending[0].id)
-    expect(refused.code).toBe(Exit.failed)
-    expect(refused.stderr).toMatch(/refused inside an AgentDesk agent session/)
-
-    expect((await run("approve", pending[0].id.slice(0, 8))).code).toBe(Exit.ok)
-    const done = await run("wait", session.id, "--json")
-    expect(done.code).toBe(Exit.ok)
-    expect(done.json().session.state).toBe("idle")
-
-    // Ticket identifiers address the ticket's current session.
-    const ticket = (await api.get(`/tickets?projectId=${project.id}`))[0]
-    const followUp = await run("send", ticket.identifier, "answer only [noop]", "--wait")
-    expect(followUp.code).toBe(Exit.ok)
-    expect(followUp.stdout).toMatch(/\[idle: Turn finished\]/)
-
-    expect((await run("show", "AD-404")).code).toBe(Exit.target)
-    expect((await run("stop", session.id)).code).toBe(Exit.ok)
-    await waitFor(async () => (await api.get(`/sessions/${session.id}`)).state === "closed" || undefined)
+    const ui = await exec("ui", "--json")
+    expect(ui.code).toBe(Exit.ok)
+    expect(ui.json().url).toBe(`${daemon.url}/?token=test-token`)
   })
 
-  it("answers agent questions and allows for the session", async () => {
-    const { daemon, api } = await startTestDaemon()
-    cleanups.push(daemon.stop)
-    const repo = makeRepo()
-    await api.post("/projects", { name: "Cli Ask", repoPath: repo, defaultHarness: "mock" })
-    const run = cli(daemon.url, {}, repo)
+  it("installs the project-local skill file idempotently, without a daemon", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "agentdesk-skill-"))
+    const exec = cli({ AGENTDESK_HOME: mkdtempSync(join(tmpdir(), "agentdesk-home-")) }, cwd)
 
-    const asked = await run("new", "choose [ask] then write", "--wait", "--json")
-    expect(asked.code).toBe(Exit.blocked)
-    const { session } = asked.json()
-    expect(session.statusDetail).toBe("Asks: Which database should I use?")
-    const [question] = (await run("approvals", "--json")).json()
-    expect((await run("approve", question.id)).code).toBe(Exit.usage)
-    expect((await run("answer", question.id, "a", "b")).stderr).toMatch(
-      /Give 1 answer\(s\).*\n  1\. Which database should I use\? \[SQLite \| Postgres\]/s
+    const before = await exec("skill", "status", "--json")
+    expect(before.json()).toMatchObject({ installed: false })
+
+    const first = await exec("skill", "setup", "--json")
+    expect(first.code).toBe(Exit.ok)
+    expect(first.json()).toMatchObject({ changed: true })
+    expect(readFileSync(join(cwd, ".claude/skills/agentdesk/SKILL.md"), "utf8")).toBe(SKILL_FILE)
+
+    const second = await exec("skill", "setup", "--json")
+    expect(second.json()).toMatchObject({ changed: false })
+  })
+})
+
+it("merges project hooks idempotently and supports cross-harness recall", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  const exec = cli(daemonEnv(daemon.url), cwd)
+  for (const file of [".claude/settings.local.json", ".codex/hooks.json", ".agents/hooks.json"]) {
+    mkdirSync(join(cwd, file.split("/")[0]!))
+    writeFileSync(
+      join(cwd, file),
+      JSON.stringify(
+        file.startsWith(".agents")
+          ? { custom: { SessionStart: [{ command: "keep" }] } }
+          : { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "keep" }] }] }, extra: true }
+      )
     )
-    expect((await cli(daemon.url, { AGENTDESK_SESSION_ID: session.id })("answer", question.id, "x")).code).toBe(Exit.failed)
-    expect((await run("answer", question.id.slice(0, 8), "postgres")).code).toBe(Exit.ok)
+  }
+  const first = await exec("init", "--json")
+  expect(first.code, first.stderr + first.stdout).toBe(0)
+  const { files, project } = first.json()
+  expect(files).toHaveLength(5)
+  const read = () => [...files, ".git/info/exclude", ".agentdesk/context.md"].map((f) => readFileSync(join(cwd, f), "utf8"))
+  const before = read()
+  expect((await exec("init", "--harness", "all")).code).toBe(0)
+  expect(read()).toEqual(before)
+  expect(await api.get("/projects")).toHaveLength(1)
+  for (const [file, h] of [
+    [".claude/settings.local.json", "claude"],
+    [".codex/hooks.json", "codex"],
+    [".agents/hooks.json", "antigravity"]
+  ] as const) {
+    const config = readFileSync(join(cwd, file), "utf8")
+    expect(config).toContain("keep")
+    expect(config).toContain("agentdesk hook " + h + " session_start")
+    expect(config).not.toContain('"Stop"')
+    expect(readFileSync(join(cwd, ".git/info/exclude"), "utf8")).toContain("/" + file)
+  }
+  expect((await exec("note", "Cap retries", "--cite", "README.md:1")).code).toBe(0)
+  expect((await exec("research", "retries", "--json")).json()).toHaveLength(1)
+  expect((await exec("brief")).stdout).toContain("Cap retries")
+  expect((await exec("timeline", "--limit", "1", "--json")).json()[0].kind).toBe("research_captured")
+  await api.patch("/projects/" + project.id, { stewardHarness: "mock" })
+  expect((await exec("sync", "--json")).json()[0].job).toBe("reconcile")
+})
+it("does not block when offline or recursively ingest Steward hooks", async () => {
+  const env = daemonEnv("http://127.0.0.1:9")
+  expect(await cli(env)("hook", "claude", "session_end")).toMatchObject({ code: 0, stderr: "" })
+  expect(await cli({ ...env, AGENTDESK_STEWARD: "1" })("hook", "codex", "session_start")).toMatchObject({ code: 0, stdout: "" })
+})
+it("uses Antigravity conversation metadata and explicit sync for planner turns", async () => {
+  const { daemon, api, dataDir } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  const transcriptPath = join(dataDir, "transcript.jsonl")
+  writeFileSync(transcriptPath, (JSON.stringify({ type: "PLANNER_RESPONSE", content: "evidence" }) + "\n").repeat(2))
+  const exec = cli(daemonEnv(daemon.url), cwd, JSON.stringify({ cwd, conversationId: "ag1", transcriptPath }))
+  const { project, files } = (await exec("init", "--harness", "antigravity", "--json")).json()
+  expect(files).toEqual([".agents/hooks.json"])
+  expect(project.defaultHarness).toBe("antigravity")
+  const root = "/projects/" + project.id
+  await api.patch(root, { stewardHarness: "mock" })
+  const result = await exec("hook", "antigravity", "SessionStart")
+  expect(result.json().injectSteps[0].systemMessage.systemMessage).toContain(".agentdesk/context.md")
+  expect((await api.get(root + "/sessions"))[0]).toMatchObject({ externalSessionId: "ag1", transcriptPath, lastDigestCursor: 0 })
+  expect((await exec("sync", "--json")).json().map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
+})
 
-    // Then the agent wants to write: allow it for the rest of the session.
-    expect((await run("wait", session.id)).code).toBe(Exit.blocked)
-    const [write] = (await run("approvals", "--json")).json()
-    expect((await run("approve", write.id, "--for-session", "--json")).json()).toMatchObject({ scope: "session" })
-    expect((await run("wait", session.id)).code).toBe(Exit.ok)
-    const history = (await api.get(`/sessions/${session.id}/history`)).map((e: any) => e.event)
-    expect(history.find((e: any) => e.type === "approval.resolved")).toMatchObject({ answers: { db: ["Postgres"] } })
-    expect(history.find((e: any) => e.type === "message.completed").text).toMatch(/^You answered: Postgres/)
-    expect((await run("send", session.id, "write again", "--wait")).code).toBe(Exit.ok)
-  })
-
-  it("installs a skill that defers to the CLI", async () => {
-    const home = mkdtempSync(join(tmpdir(), "agentdesk-cli-home-"))
-    const run = cli("http://127.0.0.1:9", { HOME: home })
-    expect((await run("skill", "status")).stdout).toMatch(/^not installed/)
-    const setup = await run("skill", "setup", "--json")
-    expect(setup.json()).toEqual({ path: join(home, ".claude", "skills", "agentdesk", "SKILL.md"), changed: true })
-    expect(readFileSync(setup.json().path, "utf8")).toBe(SKILL_FILE)
-    expect((await run("skill", "setup", "--json")).json().changed).toBe(false)
-    expect((await run("skill")).stdout).toMatch(/Never approve, deny or answer for the user/)
-  })
+it("accepts intake arguments and piped notes verbatim", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "mock" })
+  const exec = cli(daemonEnv(daemon.url), cwd, "More notes\nENG-22\n")
+  expect((await exec("intake", "Initial notes", "--json")).json().rawInput).toBe("Initial notes")
+  expect((await exec("intake", "--json")).json().rawInput).toBe("More notes\nENG-22\n")
 })

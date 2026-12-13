@@ -3,6 +3,7 @@ import type { Context } from "hono"
 import type { ContentfulStatusCode } from "hono/utils/http-status"
 import type { AppError } from "../errors"
 import type { AppRuntime, AppServices } from "../runtime"
+import { BadRequest } from "../errors"
 
 interface ErrorBody {
   readonly status: ContentfulStatusCode
@@ -24,12 +25,8 @@ export const toHttpError = (e: AppError): ErrorBody => {
       return { status: 400, error: e._tag, message: e.message, details: e.details }
     case "Conflict":
       return { status: 409, error: e._tag, message: e.message }
-    case "StaleFile":
-      return { status: 409, error: e._tag, message: e.message, details: { path: e.path, version: e.version } }
     case "SchemaError":
       return { status: 400, error: "ValidationError", message: e.message }
-    case "WorkflowValidationError":
-      return { status: 400, error: e._tag, message: e.message, details: e.errors }
     case "HarnessError":
       return {
         status: e.reason === "not_installed" || e.reason === "unsupported" ? 400 : 502,
@@ -46,7 +43,6 @@ export const toHttpError = (e: AppError): ErrorBody => {
   }
 }
 
-/** A binary response (images); private, immutable content addressed by id or path. */
 export class RawBody {
   constructor(
     readonly bytes: Uint8Array,
@@ -55,14 +51,6 @@ export class RawBody {
   ) {}
 }
 
-/**
- * Bridges Hono to the daemon's ManagedRuntime. Each request runs as one
- * Effect with:
- *  - a typed error channel (`AppError`), mapped exhaustively to HTTP;
- *  - a server span named after the route, with method/route/status attributes;
- *  - interruption when the client disconnects (AbortSignal).
- * Defects and interruptions become 500s and are logged with the full Cause.
- */
 export const makeResponder =
   (runtime: AppRuntime) =>
   async <A, E extends AppError>(c: Context, effect: Effect.Effect<A, E, AppServices>, status: ContentfulStatusCode = 200) => {
@@ -98,9 +86,8 @@ export const makeResponder =
     )
   }
 
-/** Read and validate a JSON body inside Effect; malformed JSON decodes as `{}` and fails validation. */
-export const body = <S extends Schema.Top & { readonly DecodingServices: never }>(c: Context, schema: S) =>
-  Effect.tryPromise(() => c.req.json() as Promise<unknown>).pipe(
-    Effect.orElseSucceed(() => ({})),
-    Effect.flatMap((raw) => Schema.decodeUnknownEffect(schema)(raw) as Effect.Effect<S["Type"], Schema.SchemaError>)
-  )
+export const body = <A>(c: Context, schema: Schema.Decoder<A, never>): Effect.Effect<A, BadRequest | Schema.SchemaError> =>
+  Effect.tryPromise({
+    try: () => c.req.json() as Promise<unknown>,
+    catch: () => new BadRequest({ message: "Request body must be valid JSON" })
+  }).pipe(Effect.flatMap((raw) => Schema.decodeUnknownEffect(schema)(raw)))

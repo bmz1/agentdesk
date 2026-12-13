@@ -1,317 +1,249 @@
-import type { AgentSession, Approval, ChangeNotice, Project, StoredAgentEvent, Ticket } from "@agentdesk/contracts"
-import { CliError, type Client, Exit } from "./client"
+import { readFileSync } from "node:fs"
+import { basename } from "node:path"
+import { harnesses, hook, installHooks, repoRoot } from "./hooks"
+import type { ChangeNotice, ProjectIntake, Project, CompiledContext, ResearchItem, TimelineEvent, StewardRun } from "@agentdesk/contracts"
+import { Cause, Console, Effect, Option, Stream } from "effect"
+import { Argument, CliError, Command, Flag } from "effect/cli"
+import pkg from "../package.json" with { type: "json" }
+import { CliEnv, Connection, Daemon } from "./client"
+import { CliFailure, Exit, fail } from "./errors"
+import { INSTRUCTIONS, installSkill, SKILL_FILE, skillStatus } from "./skill"
 
-export interface Output {
-  readonly json: boolean
-  readonly write: (line: string) => void
-}
+const json = Flag.Boolean("json").pipe(Flag.withDescription("Machine-readable output"), Flag.withDefault(false))
 
-const WORKING: ReadonlyArray<AgentSession["state"]> = ["starting", "running"]
+const root = Command.make("agentdesk").pipe(
+  Command.withSharedFlags({ json }),
+  Command.withDescription(
+    "Local AgentDesk companion.\n\nExit codes: 0 ok, 1 failed, 2 usage, 3 target missing/ambiguous, 4 daemon unreachable, 130 interrupted"
+  )
+)
+
+/** Prints `data` as one JSON line under --json, otherwise the human lines. */
+const emit = (data: unknown, human: () => ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { json } = yield* root
+    yield* Console.log(json ? JSON.stringify(data) : human().join("\n"))
+  })
+
+const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n) : s + " ".repeat(n - s.length))
 
 const ambiguous = (kind: string, query: string, matches: ReadonlyArray<string>) =>
-  new CliError(`"${query}" matches ${matches.length} ${kind}s:\n  ${matches.join("\n  ")}`, Exit.target, { matches })
+  fail(`"${query}" matches ${matches.length} ${kind}s:\n  ${matches.join("\n  ")}`, Exit.target, { matches })
 
 /**
- * Find one item by full id, then by an extra key (ticket identifier, project key), then by a
- * unique id prefix of at least 4 characters. Ambiguity changes nothing and exits 3.
+ * Find one item by full id, then by an extra key (project key), then by a unique id prefix
+ * of at least 4 characters. Ambiguity changes nothing and exits 3.
  */
 export const resolveOne = <T extends { id: string }>(
   kind: string,
   query: string,
   items: ReadonlyArray<T>,
   key?: (item: T) => string | undefined
-): T => {
+): Effect.Effect<T, CliFailure> => {
   const exact = items.find((i) => i.id === query)
-  if (exact) return exact
+  if (exact) return Effect.succeed(exact)
   const keyed = key ? items.filter((i) => key(i)?.toLowerCase() === query.toLowerCase()) : []
-  if (keyed.length === 1) return keyed[0]!
+  if (keyed.length === 1) return Effect.succeed(keyed[0]!)
   if (keyed.length > 1)
-    throw ambiguous(
-      kind,
-      query,
-      keyed.map((i) => i.id)
+    return Effect.fail(
+      ambiguous(
+        kind,
+        query,
+        keyed.map((i) => i.id)
+      )
     )
   const prefixed = query.length >= 4 ? items.filter((i) => i.id.startsWith(query)) : []
-  if (prefixed.length === 1) return prefixed[0]!
+  if (prefixed.length === 1) return Effect.succeed(prefixed[0]!)
   if (prefixed.length > 1)
-    throw ambiguous(
-      kind,
-      query,
-      prefixed.map((i) => i.id)
+    return Effect.fail(
+      ambiguous(
+        kind,
+        query,
+        prefixed.map((i) => i.id)
+      )
     )
-  throw new CliError(`No ${kind} matches "${query}"`, Exit.target)
+  return Effect.fail(fail(`No ${kind} matches "${query}"`, Exit.target))
 }
 
-/** A session by id, id prefix, or the identifier of its ticket (`AD-12` → that ticket's current session). */
-export const resolveSession = async (client: Client, query: string): Promise<AgentSession> => {
-  const sessions = await client.get<ReadonlyArray<AgentSession>>("/sessions")
-  const exact = sessions.find((s) => s.id === query)
-  if (exact) return exact
-  if (/^[a-z][a-z0-9]*-\d+$/i.test(query)) {
-    const tickets = await client.get<ReadonlyArray<Ticket>>("/tickets")
-    const ticket = tickets.find((t) => t.identifier.toLowerCase() === query.toLowerCase())
-    if (ticket) {
-      const own = await client.get<ReadonlyArray<AgentSession>>(`/tickets/${ticket.id}/sessions`)
-      const current = own.find((s) => s.id === ticket.activeSessionId) ?? own[0]
-      if (!current) throw new CliError(`${ticket.identifier} has no agent session yet`, Exit.target)
-      return current
-    }
-  }
-  return resolveOne("session", query, sessions)
+export const uiUrl = (conn: { readonly url: string; readonly token: string }) => {
+  const url = new URL(conn.url)
+  url.searchParams.set("token", conn.token)
+  return url.toString()
 }
 
-const ticketLabels = async (client: Client) => {
-  const tickets = await client.get<ReadonlyArray<Ticket>>("/tickets")
-  return new Map(tickets.map((t) => [t.id, t]))
-}
-
-const pad = (s: string, n: number) => (s.length >= n ? s.slice(0, n) : s + " ".repeat(n - s.length))
-
-const sessionLine = (s: AgentSession, ticket?: Ticket) =>
-  [pad(s.id, 36), pad(s.state, 20), pad(ticket?.identifier ?? "", 9), pad(ticket?.title ?? "", 32), s.statusDetail ?? ""]
-    .join("  ")
-    .trimEnd()
-
-export const status = async (client: Client, out: Output) => {
-  const info = await client.get<Record<string, unknown>>("/info")
-  if (out.json) out.write(JSON.stringify(info))
-  else for (const [k, v] of Object.entries(info)) out.write(`${pad(k, 15)} ${String(v)}`)
-  return Exit.ok
-}
-
-export const ls = async (client: Client, out: Output, opts: { active?: boolean; attention?: boolean }) => {
-  const [sessions, pending] = await Promise.all([
-    client.get<ReadonlyArray<AgentSession>>(`/sessions${opts.active ? "?active=1" : ""}`),
-    opts.attention ? client.get<ReadonlyArray<Approval>>("/approvals?pending=1") : Promise.resolve([])
-  ])
-  const blocked = new Set(pending.map((a) => a.sessionId))
-  const shown = opts.attention
-    ? sessions.filter((s) => blocked.has(s.id) || s.state === "waiting_for_approval" || s.state === "failed")
-    : sessions
-  if (out.json) {
-    out.write(JSON.stringify(shown))
-    return Exit.ok
-  }
-  const tickets = await ticketLabels(client)
-  for (const s of shown) out.write(sessionLine(s, tickets.get(s.ticketId)))
-  return Exit.ok
-}
-
-export const show = async (client: Client, out: Output, query: string) => {
-  const session = await resolveSession(client, query)
-  if (out.json) out.write(JSON.stringify(session))
-  else {
-    const ticket = (await ticketLabels(client)).get(session.ticketId)
-    out.write(sessionLine(session, ticket))
-    if (session.preview) out.write(`\n${session.preview}`)
-  }
-  return Exit.ok
-}
-
-export const projects = async (client: Client, out: Output) => {
-  const list = await client.get<ReadonlyArray<Project>>("/projects")
-  if (out.json) out.write(JSON.stringify(list))
-  else for (const p of list) out.write(`${pad(p.id, 36)}  ${pad(p.key, 6)}  ${pad(p.name, 24)}  ${p.repoPath}`)
-  return Exit.ok
-}
-
-export interface NewOptions {
-  readonly project?: string
-  readonly title?: string
-  readonly harness?: string
-  readonly wait?: boolean
-  readonly timeoutSec?: number
-}
-
-/** Start a thread: a ticket kept off the board, with an agent session on the prompt. */
-export const newThread = async (client: Client, out: Output, prompt: string, opts: NewOptions, cwd = process.cwd()) => {
-  const list = await client.get<ReadonlyArray<Project>>("/projects")
-  const project = opts.project
-    ? resolveOne("project", opts.project, list, (p) => p.key)
-    : list.find((p) => cwd === p.repoPath || cwd.startsWith(p.repoPath + "/"))
-  if (!project) throw new CliError("No project for this directory; pass --project <key|id> (see `agentdesk projects`).", Exit.target)
-  const title = opts.title ?? (prompt.split("\n")[0]!.slice(0, 80) || "Thread")
-  const ticket = await client.post<Ticket>("/tickets", {
-    projectId: project.id,
-    title,
-    tracked: false,
-    ...(opts.harness && { harness: opts.harness })
+const status = Command.make("status", {}, () =>
+  Effect.gen(function* () {
+    const info = yield* (yield* Daemon).get<Record<string, unknown>>("/info")
+    yield* emit(info, () => Object.entries(info).map(([k, v]) => `${pad(k, 18)} ${String(v)}`))
   })
-  const session = await client.post<AgentSession>(`/tickets/${ticket.id}/sessions`, {
-    prompt,
-    ...(opts.harness && { harness: opts.harness })
+).pipe(Command.withDescription("Daemon info"), Command.provide(Daemon.layer))
+
+const projects = Command.make("projects", {}, () =>
+  Effect.gen(function* () {
+    const list = yield* (yield* Daemon).get<ReadonlyArray<Project>>("/projects")
+    yield* emit(list, () => list.map((p) => `${pad(p.id, 36)}  ${pad(p.key, 6)}  ${pad(p.name, 24)}  ${p.repoPath}`))
   })
-  if (!opts.wait) {
-    out.write(out.json ? JSON.stringify({ ticket, session }) : `${session.id}  ${ticket.identifier}  ${title}`)
-    return Exit.ok
-  }
-  return waitForTurn(client, out, session.id, 0, opts.timeoutSec)
-}
+).pipe(Command.withDescription("List registered projects"), Command.provide(Daemon.layer))
 
-export const send = async (client: Client, out: Output, query: string, text: string, opts: { wait?: boolean; timeoutSec?: number }) => {
-  const session = await resolveSession(client, query)
-  const fresh = await client.get<AgentSession>(`/sessions/${session.id}`)
-  await client.post(`/sessions/${session.id}/prompt`, { text })
-  if (!opts.wait) {
-    out.write(out.json ? JSON.stringify({ sessionId: session.id, sent: true }) : `sent to ${session.id}`)
-    return Exit.ok
-  }
-  return waitForTurn(client, out, session.id, fresh.lastEventId, opts.timeoutSec)
-}
+const ui = Command.make("ui", {}, () =>
+  Effect.gen(function* () {
+    const url = uiUrl(yield* Connection)
+    yield* emit({ url }, () => [url])
+  })
+).pipe(Command.withDescription("Print the local Companion Lens URL"), Command.provide(Connection.layer))
 
-/** Wait for the current turn: returns at once when the agent is not working. */
-export const wait = async (client: Client, out: Output, query: string, opts: { timeoutSec?: number }) => {
-  const session = await resolveSession(client, query)
-  const fresh = await client.get<AgentSession>(`/sessions/${session.id}`)
-  if (!WORKING.includes(fresh.state)) return report(out, fresh, exitFor(fresh.state))
-  return waitForTurn(client, out, session.id, fresh.lastEventId, opts.timeoutSec)
-}
+const events = Command.make("events", {}, () =>
+  Effect.gen(function* () {
+    const daemon = yield* Daemon
+    yield* daemon.stream("/events").pipe(
+      Stream.runForEach((msg) => {
+        if (msg.event === "ready" || !msg.data) return Effect.void
+        return Console.log(JSON.stringify(JSON.parse(msg.data) as ChangeNotice))
+      })
+    )
+  })
+).pipe(Command.withDescription("Stream daemon change notices as NDJSON"), Command.provide(Daemon.layer))
 
-const exitFor = (state: AgentSession["state"]) =>
-  state === "waiting_for_approval" ? Exit.blocked : state === "failed" || state === "interrupted" ? Exit.failed : Exit.ok
+const dir = Flag.String("dir").pipe(Flag.withDescription("Skills directory (default: ./.claude/skills)"), Flag.optional)
+const skillOptions = (d: Option.Option<string>) =>
+  Effect.gen(function* () {
+    const { cwd } = yield* CliEnv
+    return { dir: Option.getOrUndefined(d), cwd }
+  })
 
-const report = (out: Output, session: AgentSession, code: number, text?: string) => {
-  if (out.json) out.write(JSON.stringify({ session, exitCode: code, ...(text !== undefined && { text }) }))
-  else {
-    if (text) out.write(text)
-    out.write(`[${session.state}${session.statusDetail ? `: ${session.statusDetail}` : ""}]`)
-  }
-  return code
-}
+const skillShow = Command.make("show", {}, () => Console.log(SKILL_FILE.trimEnd())).pipe(Command.withDescription("Print the skill file"))
 
-/**
- * Follow the session's events after `afterId` until the turn ends (0, or 1 on error),
- * the agent blocks on an approval (5) or the process exits. Prints the turn's final text.
- */
-export const waitForTurn = async (client: Client, out: Output, sessionId: string, afterId: number, timeoutSec?: number) => {
-  const controller = new AbortController()
-  const timer = timeoutSec ? setTimeout(() => controller.abort(), timeoutSec * 1000) : undefined
-  const texts: Array<string> = []
-  let code: number | undefined
-  try {
-    for await (const m of client.stream(`/sessions/${sessionId}/events?after=${afterId}`, controller.signal)) {
-      if (m.event !== "agent") continue
-      const { event } = JSON.parse(m.data) as StoredAgentEvent
-      if (event.type === "message.completed") texts.push(event.text)
-      else if (event.type === "approval.requested") code = Exit.blocked
-      else if (event.type === "turn.completed")
-        code = event.status === "error" ? Exit.failed : event.status === "interrupted" ? Exit.interrupted : Exit.ok
-      else if (event.type === "session.exited") code = Exit.ok
-      // A failed start (setup script, missing harness) ends the session without a turn.
-      else if (event.type === "session.error" && (await client.get<AgentSession>(`/sessions/${sessionId}`)).state === "failed")
-        code = Exit.failed
-      if (code !== undefined) break
-    }
-  } finally {
-    if (timer) clearTimeout(timer)
-    controller.abort()
-  }
-  const session = await client.get<AgentSession>(`/sessions/${sessionId}`)
-  if (code === undefined) {
-    if (timeoutSec) throw new CliError(`Timed out after ${timeoutSec}s; the agent is still ${session.state}.`, Exit.failed)
-    code = exitFor(session.state)
-  }
-  if (code === Exit.ok && (session.state === "failed" || session.state === "interrupted")) code = Exit.failed
-  return report(out, session, code, texts.join("\n\n") || undefined)
-}
+const skillStatusCmd = Command.make("status", { dir }, ({ dir }) =>
+  Effect.gen(function* () {
+    const s = skillStatus(yield* skillOptions(dir))
+    yield* emit(s, () => [`${s.installed ? (s.current ? "installed" : "outdated") : "not installed"}  ${s.path}`])
+  })
+).pipe(Command.withDescription("Whether the project-local skill is installed and current"))
 
-export const control = async (client: Client, out: Output, query: string, action: "interrupt" | "stop") => {
-  const session = await resolveSession(client, query)
-  await client.post(`/sessions/${session.id}/${action}`)
-  out.write(out.json ? JSON.stringify({ sessionId: session.id, action }) : `${action} sent to ${session.id}`)
-  return Exit.ok
-}
+const skillSetup = Command.make("setup", { dir }, ({ dir }) =>
+  Effect.gen(function* () {
+    const r = installSkill(yield* skillOptions(dir))
+    yield* emit(r, () => [`${r.changed ? "installed" : "already current"}  ${r.path}`])
+  })
+).pipe(Command.withDescription("Install the project-local Claude Code skill"))
 
-export const approvals = async (client: Client, out: Output) => {
-  const list = await client.get<ReadonlyArray<Approval>>("/approvals?pending=1")
-  if (out.json) out.write(JSON.stringify(list))
-  else for (const a of list) out.write(`${pad(a.id, 36)}  ${pad(a.kind, 13)}  ${pad(a.sessionId ?? "", 36)}  ${a.title}`)
-  return Exit.ok
-}
+const skill = Command.make("skill", {}, () => Console.log(INSTRUCTIONS.trimEnd())).pipe(
+  Command.withDescription("Print instructions for coding harnesses"),
+  Command.withSubcommands([skillShow, skillStatusCmd, skillSetup])
+)
 
-export const decide = async (
-  client: Client,
-  out: Output,
-  query: string,
-  decision: "allow" | "deny",
-  note: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-  opts: { session?: boolean } = {}
-) => {
-  refuseInsideAgent(env)
-  const pending = await client.get<ReadonlyArray<Approval>>("/approvals?pending=1")
-  const approval = resolveOne("pending approval", query, pending)
-  if (approval.kind === "question" && decision === "allow") {
-    throw new CliError(`${approval.id} is a question: answer it with \`agentdesk answer ${approval.id.slice(0, 8)} <answer>\``, Exit.usage)
-  }
-  const scope = opts.session && decision === "allow" ? "session" : undefined
-  const result = await client.post(`/approvals/${approval.id}/decision`, { decision, ...(note && { note }), ...(scope && { scope }) })
-  out.write(
-    out.json
-      ? JSON.stringify(result ?? { approvalId: approval.id, decision, ...(scope && { scope }) })
-      : `${decision === "allow" ? (scope ? "Allowed for the session" : "Allowed") : "Denied"}: ${approval.title}`
+const lookup = (cwd: string) =>
+  Daemon.use((d) =>
+    d.get<{ project: Project | null }>("/projects/for-cwd?cwd=" + encodeURIComponent(cwd)).pipe(Effect.map((x) => x.project))
   )
-  return Exit.ok
-}
+const current = Effect.gen(function* () {
+  const { cwd } = yield* CliEnv
+  const project = yield* lookup(cwd)
+  if (!project) return yield* fail("No project here. Run agentdesk init.", Exit.target)
+  return { base: "/projects/" + project.id, d: yield* Daemon, cwd }
+})
 
-// An agent must never approve or answer for the user, for itself or a sibling.
-const refuseInsideAgent = (env: NodeJS.ProcessEnv) => {
-  if (env.AGENTDESK_SESSION_ID) {
-    throw new CliError("Approval decisions are refused inside an AgentDesk agent session; ask the user.", Exit.failed)
-  }
-}
+const init = Command.make("init", { harness: Flag.Literals("harness", harnesses).pipe(Flag.withDefault("all")) }, ({ harness }) =>
+  Effect.gen(function* () {
+    const { cwd } = yield* CliEnv
+    const d = yield* Daemon
+    const root = yield* Effect.try({ try: () => repoRoot(cwd), catch: () => fail("Run init inside a Git repository", Exit.target) })
+    const project =
+      (yield* lookup(root)) ??
+      (yield* d.post<Project>("/projects", {
+        name: basename(root),
+        repoPath: root,
+        defaultHarness: harness === "all" ? undefined : harness
+      }))
+    const files = yield* Effect.try({ try: () => installHooks(root, harness), catch: (e) => fail(String(e), Exit.failed) })
+    yield* d.post("/projects/" + project.id + "/context/compile")
+    yield* emit({ project, files }, () => ["Initialized " + project.name + " in " + root, ...files, ".agentdesk/context.md"])
+  })
+).pipe(Command.withDescription("Register this repository and install project-local hooks"), Command.provide(Daemon.layer))
 
-/** Answer an agent's question(s): one answer per question, in order. An answer matching an option uses that option. */
-export const answer = async (
-  client: Client,
-  out: Output,
-  query: string,
-  given: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv = process.env
-) => {
-  refuseInsideAgent(env)
-  const pending = await client.get<ReadonlyArray<Approval>>("/approvals?pending=1")
-  const approval = resolveOne(
-    "pending question",
-    query,
-    pending.filter((a) => a.kind === "question")
+const hookCmd = Command.make("hook", { harness: Argument.String("harness"), event: Argument.String("event") }, ({ harness, event }) =>
+  hook(harness, event)
+).pipe(Command.withDescription("Forward a local harness event"))
+const brief = Command.make("brief", {}, () =>
+  Effect.gen(function* () {
+    const { d, base, cwd } = yield* current
+    const ctx = yield* d.get<CompiledContext>(base + "/context?cwd=" + encodeURIComponent(cwd))
+    yield* emit(ctx, () => [ctx.content.trimEnd()])
+  })
+).pipe(Command.withDescription("Show the current worktree brief"), Command.provide(Daemon.layer))
+const research = Command.make("research", { query: Argument.String("query").pipe(Argument.optional) }, ({ query }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const rows = yield* d.get<ResearchItem[]>(base + "/research?q=" + encodeURIComponent(Option.getOrElse(query, () => "")))
+    yield* emit(rows, () =>
+      rows.map((r) => (r.stale ? "[stale] " : "") + r.finding + " (" + r.citations.map((c) => c.ref).join(", ") + ")")
+    )
+  })
+).pipe(Command.withDescription("Search cited findings"), Command.provide(Daemon.layer))
+const timeline = Command.make("timeline", { limit: Flag.Int("limit").pipe(Flag.withDefault(20)) }, ({ limit }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const rows = yield* d.get<TimelineEvent[]>(base + "/timeline?limit=" + limit)
+    yield* emit(rows, () => rows.map((e) => e.at + " " + e.actor + " · " + e.title + " " + e.detail))
+  })
+).pipe(Command.withDescription("List recent project events"), Command.provide(Daemon.layer))
+const note = Command.make("note", { finding: Argument.String("finding"), cite: Flag.String("cite") }, ({ finding, cite }) =>
+  Effect.gen(function* () {
+    if (!finding.trim() || !cite.trim()) return yield* fail("Supply a finding and --cite reference", Exit.usage)
+    const { d, base } = yield* current
+    const kind = /^https?:\/\//.test(cite)
+      ? "url"
+      : /^[a-f0-9]{7,40}$/i.test(cite)
+        ? "commit"
+        : cite.startsWith("session:")
+          ? "session"
+          : cite.startsWith("source:")
+            ? "source"
+            : "file"
+    const row = yield* d.post<ResearchItem>(base + "/research", { finding, title: finding.slice(0, 90), citations: [{ kind, ref: cite }] })
+    yield* emit(row, () => ["Recorded " + row.id])
+  })
+).pipe(Command.withDescription("Save a cited finding"), Command.provide(Daemon.layer))
+const intake = Command.make("intake", { context: Argument.String("context").pipe(Argument.optional) }, ({ context }) =>
+  Effect.gen(function* () {
+    const { stdin } = yield* CliEnv
+    const rawInput = Option.getOrElse(context, () => stdin ?? (process.stdin.isTTY ? "" : readFileSync(0, "utf8")))
+    if (!rawInput.trim()) return yield* fail("Pass project context or pipe it to agentdesk intake", Exit.usage)
+    const { d, base } = yield* current
+    const row = yield* d.post<ProjectIntake>(base + "/intakes", { rawInput })
+    yield* emit(row, () => ["Saved intake " + row.id + " · " + row.status])
+  })
+).pipe(Command.withDescription("Assemble context from notes and references, including piped input"), Command.provide(Daemon.layer))
+
+const sync = Command.make("sync", {}, () =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const trigger = (job: string) => d.post<StewardRun[]>(base + "/steward?trigger=cli", { job })
+    const runs = [...(yield* trigger("digest")), ...(yield* trigger("reconcile"))]
+    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+  })
+).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
+
+export const app = root.pipe(
+  Command.withSubcommands([init, intake, hookCmd, brief, research, timeline, note, sync, status, projects, ui, events, skill])
+)
+
+/** Renders a failure (JSON on stdout under --json, else stderr) and returns its exit code. */
+const report = (cause: Cause.Cause<unknown>, asJson: boolean) =>
+  Effect.gen(function* () {
+    if (Cause.hasInterruptsOnly(cause)) return Exit.interrupted
+    const error = Cause.squash(cause)
+    // Parse errors were already printed with help by the CLI presenter.
+    if (CliError.isCliError(error)) return Exit.usage
+    const failure = error instanceof CliFailure ? error : fail(error instanceof Error ? error.message : String(error), Exit.failed)
+    if (asJson) yield* Console.log(JSON.stringify({ error: failure.message, exitCode: failure.code, details: failure.details }))
+    else yield* Console.error(failure.message)
+    return failure.code
+  })
+
+/** Runs one command line to completion and returns its exit code. Never fails. */
+export const program = (argv: ReadonlyArray<string>) =>
+  Command.runWith(app, { version: pkg.version })(argv).pipe(
+    Effect.as<number>(Exit.ok),
+    Effect.catchCause((cause) => report(cause, argv.includes("--json")))
   )
-  const questions =
-    ((approval.details ?? {}) as { questions?: ReadonlyArray<{ id: string; question: string; options: ReadonlyArray<{ label: string }> }> })
-      .questions ?? []
-  if (given.length !== questions.length) {
-    const list = questions
-      .map((q, i) => `  ${i + 1}. ${q.question}${q.options.length ? ` [${q.options.map((o) => o.label).join(" | ")}]` : ""}`)
-      .join("\n")
-    throw new CliError(`Give ${questions.length} answer(s), one per question:\n${list}`, Exit.usage)
-  }
-  const answers = Object.fromEntries(
-    questions.map((q, i) => {
-      const text = given[i]!.trim()
-      const option = q.options.find((o) => o.label.toLowerCase() === text.toLowerCase())
-      return [q.id, [option?.label ?? text]]
-    })
-  )
-  await client.post(`/approvals/${approval.id}/decision`, { decision: "allow", answers })
-  out.write(out.json ? JSON.stringify({ approvalId: approval.id, answers }) : `Answered: ${approval.title}`)
-  return Exit.ok
-}
-
-/**
- * Newline-delimited JSON, one object per line: change notices, or one session's agent
- * events (from now on, or from the start with `replay`). Runs until interrupted.
- */
-export const events = async (client: Client, out: Output, opts: { session?: string; replay?: boolean }, signal: AbortSignal) => {
-  if (opts.session) {
-    const session = await resolveSession(client, opts.session)
-    const after = opts.replay ? 0 : (await client.get<AgentSession>(`/sessions/${session.id}`)).lastEventId
-    for await (const m of client.stream(`/sessions/${session.id}/events?after=${after}`, signal)) {
-      if (m.event === "agent") out.write(m.data)
-    }
-  } else {
-    for await (const m of client.stream("/events", signal)) {
-      if (m.event === "notice") out.write(JSON.stringify(JSON.parse(m.data) as ChangeNotice))
-    }
-  }
-  return signal.aborted ? Exit.interrupted : Exit.ok
-}

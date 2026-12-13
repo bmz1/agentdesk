@@ -2,34 +2,42 @@
   "name": "agentdesk",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "bun@1.4.4",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "bun": ">=1.4"
   },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev:daemon": "pnpm --filter @agentdesk/daemon dev",
-    "dev:desktop": "pnpm --filter @agentdesk/desktop dev",
-    "dev:web": "pnpm --filter @agentdesk/desktop dev:web",
-    "agentdesk": "pnpm --silent --filter @agentdesk/cli dev",
-    "seed:demo": "pnpm --filter @agentdesk/daemon seed:demo",
-    "build": "pnpm --filter @agentdesk/daemon build && pnpm --filter @agentdesk/cli build && pnpm --filter @agentdesk/desktop build",
-    "typecheck": "pnpm -r --no-bail typecheck",
+    "dev:daemon": "bun run --filter @agentdesk/daemon dev",
+    "dev:web": "bun run --filter @agentdesk/web dev",
+    "agentdesk": "bun apps/cli/src/main.ts",
+    "build": "bun run --filter @agentdesk/web build && bun run --filter @agentdesk/daemon build && bun run --filter @agentdesk/cli build",
+    "typecheck": "bun run --filter \"*\" typecheck",
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "test:smoke": "AGENTDESK_SMOKE=${AGENTDESK_SMOKE:-claude} vitest run apps/daemon/test/smoke.real-cli.test.ts",
-    "test:permissions": "AGENTDESK_SMOKE=${AGENTDESK_SMOKE:-claude} vitest run apps/daemon/test/permissions.real-cli.test.ts",
-    "e2e": "pnpm --filter @agentdesk/desktop e2e",
-    "package:desktop": "pnpm --filter @agentdesk/daemon build && pnpm --filter @agentdesk/desktop build && pnpm --filter @agentdesk/desktop package"
+    "e2e": "node apps/web/e2e/lens.cjs",
+    "test:watch": "vitest"
   },
+  "overrides": {
+    "effect": "4.1.4"
+  },
+  "trustedDependencies": [
+    "better-sqlite3",
+    "esbuild"
+  ],
   "devDependencies": {
     "@effect/vitest": "4.1.4",
     "@types/node": "^22.20.5",
     "effect": "4.1.4",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
+    "playwright-core": "1.65.2",
     "typescript": "~5.9.3",
     "vitest": "^5.1.0"
   }

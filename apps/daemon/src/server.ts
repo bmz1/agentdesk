@@ -1,13 +1,16 @@
+import { Observer } from "./services/observer"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { AddressInfo } from "node:net"
+import { stewardRuns } from "@agentdesk/db"
 import { serve, type ServerType } from "@hono/node-server"
+import { inArray } from "drizzle-orm"
 import { Effect, Redacted } from "effect"
 import { type ConfigOverrides, connectionFilePath, type ConnectionFile, type DaemonConfigShape, loadConfig } from "./config"
 import { makeApp } from "./http/app"
 import { type AppLayerOptions, type AppRuntime, makeRuntime } from "./runtime"
-import { Sessions } from "./services/sessions"
-import { Workflows } from "./services/workflows"
+import { Database } from "./services/database"
+import { nowIso } from "./util"
 
 export interface RunningDaemon {
   readonly url: string
@@ -18,7 +21,7 @@ export interface RunningDaemon {
 
 export interface StartDaemonOptions extends AppLayerOptions {
   readonly config?: ConfigOverrides
-  /** Write ~/.agentdesk/daemon.json so the desktop shell can discover us. */
+  /** Write ~/.agentdesk/daemon.json so the CLI and browser helper can discover us. */
   readonly writeConnectionFile?: boolean
 }
 
@@ -31,10 +34,6 @@ const isAlive = (pid: number) => {
   }
 }
 
-/**
- * One daemon per data directory: two daemons on one SQLite database would
- * both own agents and reconcile each other's runs.
- */
 export const acquireInstanceLock = (dataDir: string) => {
   const file = join(dataDir, "daemon.lock")
   try {
@@ -49,27 +48,27 @@ export const acquireInstanceLock = (dataDir: string) => {
   return () => rmSync(file, { force: true })
 }
 
-/**
- * Composition root: resolve config (Effect Config), take the single-instance
- * lock, build the ManagedRuntime from the app Layer, reconcile durable state,
- * then serve HTTP. `stop` disposes the runtime, which closes every scope
- * (agent processes, pollers, run executors) in order.
- */
 export const startDaemon = async (options: StartDaemonOptions = {}): Promise<RunningDaemon> => {
   const config = await Effect.runPromise(loadConfig(options.config))
   const releaseLock = acquireInstanceLock(config.dataDir)
   const runtime = makeRuntime(config, options)
   try {
-    const { sessions, runs } = await runtime.runPromise(
+    const interrupted = await runtime.runPromise(
       Effect.gen(function* () {
-        const sessions = yield* Sessions.use((s) => s.reconcile)
-        const runs = yield* Workflows.use((w) => w.reconcile)
-        return { sessions, runs }
+        const { use } = yield* Database
+        yield* Observer.use((o) => o.startPolling)
+        const finishedAt = yield* nowIso
+        return yield* use(
+          (db) =>
+            db
+              .update(stewardRuns)
+              .set({ status: "cancelled", error: "Daemon restarted", finishedAt })
+              .where(inArray(stewardRuns.status, ["queued", "running"]))
+              .run().changes
+        )
       }).pipe(Effect.withSpan("Daemon.startup"))
     )
-    if (sessions > 0)
-      console.log(`[agentdesk] detached ${sessions} session(s) from the previous daemon (conversations resume on their next follow-up)`)
-    if (runs > 0) console.log(`[agentdesk] marked ${runs} workflow run(s) interrupted`)
+    if (interrupted > 0) console.log(`[agentdesk] cancelled ${interrupted} interrupted steward run(s)`)
   } catch (e) {
     await runtime.dispose()
     releaseLock()
@@ -94,7 +93,6 @@ export const startDaemon = async (options: StartDaemonOptions = {}): Promise<Run
     stopped = true
     await new Promise<void>((resolve) => {
       server.close(() => resolve())
-      // Force-close long-lived SSE connections.
       ;(server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.()
     })
     await runtime.dispose()

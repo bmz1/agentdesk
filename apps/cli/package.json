@@ -4,18 +4,20 @@
   "private": true,
   "type": "module",
   "bin": {
-    "agentdesk": "./dist/main.js"
+    "agentdesk": "./dist/agentdesk"
   },
   "scripts": {
-    "dev": "tsx src/main.ts",
-    "build": "node build.mjs",
+    "dev": "bun src/main.ts",
+    "build": "bun build src/main.ts --compile --minify --bytecode --outfile dist/agentdesk",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@agentdesk/contracts": "workspace:*"
+    "@agentdesk/contracts": "workspace:*",
+    "@effect/platform-bun": "4.1.4",
+    "effect": "4.1.4"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2",
-    "tsx": "^4.23.15"
+    "@effect/platform-node": "4.1.4",
+    "@types/bun": "^1.4.5"
   }
 }

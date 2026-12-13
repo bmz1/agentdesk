@@ -11,7 +11,6 @@
     "start": "tsx src/main.ts",
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json",
-    "seed:demo": "tsx scripts/seed-demo.ts",
     "install-service": "tsx scripts/install-service.ts",
     "start:dist": "node dist/main.js"
   },
@@ -23,7 +22,6 @@
     "@agentdesk/harness-codex": "workspace:*",
     "@agentdesk/harness-core": "workspace:*",
     "@agentdesk/harness-opencode": "workspace:*",
-    "@agentdesk/workflows": "workspace:*",
     "@effect/platform-node": "4.1.4",
     "@hono/node-server": "2.1.8",
     "better-sqlite3": "^13.2.0",

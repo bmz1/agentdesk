@@ -1,47 +1,67 @@
+import { Intakes } from "../services/intakes"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { extname, resolve, sep } from "node:path"
 import {
-  UpdateHarnessSettingsBody,
-  ApprovalDecisionBody,
-  type BoardStatus,
+  CreateIntakeBody,
+  AttachSessionBody,
+  HookIngestBody,
+  TriggerStewardBody,
+  CreateNodeBody,
+  UpdateNodeBody,
+  CreateEdgeBody,
+  CreateResearchBody,
   CreateProjectBody,
-  CreateTicketBody,
-  PromptBody,
-  UploadAttachmentBody,
-  SaveWorkflowBody,
-  StartRunBody,
-  StartSessionBody,
-  UpdateMemoryBody,
-  UpdateProjectBody,
-  UpdateTicketBody,
-  WriteFileBody
+  UpdateHarnessSettingsBody,
+  UpdateProjectBody
 } from "@agentdesk/contracts"
+import { observedSessions, stewardRuns } from "@agentdesk/db"
 import { redactSecrets } from "@agentdesk/harness-core"
+import { count, eq, inArray } from "drizzle-orm"
 import { Effect, Stream } from "effect"
 import { Hono } from "hono"
 import { DaemonConfig, type DaemonConfigShape } from "../config"
 import type { AppRuntime } from "../runtime"
-import { Activity } from "../services/activity"
-import { Approvals } from "../services/approvals"
-import { Attachments } from "../services/attachments"
-import { listTicketFiles, readTicketFile, readTicketImage, writeTicketFile } from "../services/files"
-import { EventLog } from "../services/event-log"
+import { Observer } from "../services/observer"
+import { Steward } from "../services/steward"
+import { Graph } from "../services/graph"
+import { Timeline } from "../services/timeline"
+import { Research } from "../services/research"
+import { ContextCompiler } from "../services/context-compiler"
+import { Database } from "../services/database"
 import { HarnessSettings } from "../services/harness-settings"
 import { Harnesses } from "../services/harnesses"
-import { Memory } from "../services/memory"
+import { Limits } from "../services/limits"
 import { Notices } from "../services/notices"
 import { Projects } from "../services/projects"
-import { Limits } from "../services/limits"
-import { Sessions } from "../services/sessions"
-import { Tickets } from "../services/tickets"
-import { Workflows } from "../services/workflows"
 import { Workspaces } from "../services/workspaces"
-import { body, makeResponder, RawBody } from "./respond"
+import { body, makeResponder } from "./respond"
 import { securityMiddleware } from "./security"
 import { sseFromStream } from "./sse"
 
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".map": "application/json; charset=utf-8"
+}
+
+const serveStaticFile = (root: string, relPath: string) => {
+  const base = resolve(root)
+  const target = resolve(base, relPath.replace(/^\/+/, ""))
+  if (target !== base && !target.startsWith(base + sep)) return undefined
+  if (!existsSync(target) || !statSync(target).isFile()) return undefined
+  const bytes = readFileSync(target)
+  const contentType = MIME[extname(target).toLowerCase()] ?? "application/octet-stream"
+  return { bytes, contentType }
+}
+
 /**
- * Thin Hono transport. Every handler is a single Effect run on the daemon's
- * ManagedRuntime; services are reached with `Service.use`, bodies are decoded
- * with Effect Schema, and failures stay typed until `respond` maps them.
+ * Thin Hono transport. Every API handler runs a single Effect on the daemon's
+ * ManagedRuntime; static Companion Lens assets are served directly from `webDistDir`.
  */
 export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
   const app = new Hono()
@@ -57,14 +77,24 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       c,
       Effect.gen(function* () {
         const cfg = yield* DaemonConfig
+        const { use } = yield* Database
+        const counts = yield* use((db) => ({
+          activeStewardRuns:
+            db
+              .select({ n: count() })
+              .from(stewardRuns)
+              .where(inArray(stewardRuns.status, ["queued", "running"]))
+              .get()?.n ?? 0,
+          observedSessions: db.select({ n: count() }).from(observedSessions).where(eq(observedSessions.state, "active")).get()?.n ?? 0
+        }))
         return {
           version: cfg.version,
           pid: process.pid,
           startedAt,
           dataDir: cfg.dataDir,
           persistent: cfg.persistent,
-          activeSessions: (yield* Sessions).liveCount(),
-          activeRuns: (yield* Workflows).activeCount()
+          activeStewardRuns: counts.activeStewardRuns,
+          observedSessions: counts.observedSessions
         }
       })
     )
@@ -78,6 +108,19 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     }))
   )
 
+  // ---- harnesses & settings ------------------------------------------------------
+  app.get("/harnesses/detect", (c) =>
+    respond(
+      c,
+      Harnesses.use((h) => h.detect(c.req.query("refresh") === "1"))
+    )
+  )
+  app.get("/limits", (c) =>
+    respond(
+      c,
+      Limits.use((l) => l.list)
+    )
+  )
   app.get("/settings/harnesses", (c) =>
     respond(
       c,
@@ -88,22 +131,57 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     respond(c, body(c, UpdateHarnessSettingsBody).pipe(Effect.flatMap((b) => HarnessSettings.use((s) => s.update(b)))))
   )
 
-  // ---- projects --------------------------------------------------------------------
+  // ---- projects ------------------------------------------------------------------
   app.get("/projects", (c) =>
     respond(
       c,
       Projects.use((p) => p.list)
     )
   )
-  app.post("/projects", (c) => respond(c, body(c, CreateProjectBody).pipe(Effect.flatMap((b) => Projects.use((p) => p.create(b)))), 201))
+  app.post("/projects", (c) => respond(c, body(c, CreateProjectBody).pipe(Effect.flatMap((b) => Intakes.use((i) => i.register(b)))), 201))
+  app.get("/projects/for-cwd", (c) =>
+    respond(
+      c,
+      Projects.use((p) => p.forCwd(c.req.query("cwd") ?? "").pipe(Effect.map((project) => ({ project: project ?? null }))))
+    )
+  )
   app.get("/projects/:id", (c) =>
     respond(
       c,
       Projects.use((p) => p.get(id(c)))
     )
   )
+  app.get("/projects/:id/intakes", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.list(id(c)))
+    )
+  )
+  app.post("/projects/:id/intakes", (c) =>
+    respond(c, body(c, CreateIntakeBody).pipe(Effect.flatMap((b) => Intakes.use((i) => i.create(id(c), b)))), 202)
+  )
+  app.post("/projects/:id/intakes/:intakeId/assemble", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.assemble(id(c), c.req.param("intakeId"))),
+      202
+    )
+  )
+  app.get("/projects/:id/sources", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.sources(id(c)))
+    )
+  )
+  const refresh = (id: string) => Effect.tap(() => ContextCompiler.use((s) => s.refresh(id)))
   app.patch("/projects/:id", (c) =>
-    respond(c, body(c, UpdateProjectBody).pipe(Effect.flatMap((b) => Projects.use((p) => p.update(id(c), b)))))
+    respond(
+      c,
+      body(c, UpdateProjectBody).pipe(
+        Effect.flatMap((b) => Projects.use((p) => p.update(id(c), b))),
+        refresh(id(c))
+      )
+    )
   )
   app.delete("/projects/:id", (c) =>
     respond(
@@ -111,104 +189,145 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       Projects.use((p) => p.remove(id(c)))
     )
   )
-  app.get("/projects/:id/memory", (c) =>
+  app.get("/projects/:id/workspaces", (c) =>
     respond(
       c,
-      Memory.use((m) => m.get(id(c)))
+      Workspaces.use((w) => w.listForProject(id(c)))
     )
-  )
-  app.put("/projects/:id/memory", (c) =>
-    respond(c, body(c, UpdateMemoryBody).pipe(Effect.flatMap((b) => Memory.use((m) => m.set(id(c), b.content, "user")))))
   )
 
-  // ---- tickets ---------------------------------------------------------------------
-  app.get("/tickets", (c) => {
-    const q = c.req.query()
-    return respond(
-      c,
-      Tickets.use((t) =>
-        t.list({
-          projectId: q.projectId || undefined,
-          status: (q.status as BoardStatus) || undefined,
-          q: q.q || undefined,
-          pinned: q.pinned === "1" ? true : undefined,
-          tracked: q.tracked === "1" ? true : q.tracked === "0" ? false : undefined
-        })
-      )
-    )
-  })
-  app.post("/tickets", (c) => respond(c, body(c, CreateTicketBody).pipe(Effect.flatMap((b) => Tickets.use((t) => t.create(b)))), 201))
-  app.get("/tickets/:id", (c) =>
+  app.get("/projects/:id/graph", (c) =>
     respond(
       c,
-      Tickets.use((t) => t.get(id(c)))
+      Graph.use((g) => g.get(id(c)))
     )
   )
-  app.patch("/tickets/:id", (c) =>
-    respond(c, body(c, UpdateTicketBody).pipe(Effect.flatMap((b) => Tickets.use((t) => t.update(id(c), b)))))
-  )
-  app.delete("/tickets/:id", (c) =>
+  app.get("/projects/:id/nodes", (c) =>
     respond(
       c,
-      Tickets.use((t) => t.remove(id(c)))
+      Graph.use((g) => g.get(id(c)).pipe(Effect.map((x) => x.nodes)))
     )
   )
-  app.get("/tickets/:id/activity", (c) =>
+  app.post("/projects/:id/nodes", (c) =>
     respond(
       c,
-      Activity.use((a) => a.list({ ticketId: id(c), limit: 300 }))
-    )
-  )
-  app.get("/tickets/:id/sessions", (c) =>
-    respond(
-      c,
-      Sessions.use((s) => s.list({ ticketId: id(c) }))
-    )
-  )
-  app.post("/tickets/:id/sessions", (c) =>
-    respond(c, body(c, StartSessionBody).pipe(Effect.flatMap((b) => Sessions.use((s) => s.startForTicket(id(c), b)))), 201)
-  )
-  app.get("/tickets/:id/approvals", (c) =>
-    respond(
-      c,
-      Approvals.use((a) => a.list({ ticketId: id(c) }))
-    )
-  )
-  app.get("/tickets/:id/diff", (c) =>
-    respond(
-      c,
-      Workspaces.use((w) =>
-        Effect.gen(function* () {
-          const ws = yield* w.latestForTicket(id(c))
-          if (!ws) return { branch: null, baseCommit: null, headCommit: null, files: [], patch: "", commits: [] }
-          const diff = yield* w.diff(ws.id)
-          return { ...diff, patch: redactSecrets(diff.patch) }
-        })
-      )
-    )
-  )
-  app.post("/attachments", (c) =>
-    respond(
-      c,
-      body(c, UploadAttachmentBody).pipe(
-        Effect.flatMap((b) => Attachments.use((a) => a.save(Buffer.from(b.data, "base64"), b.mimeType, b.name)))
+      body(c, CreateNodeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.create(id(c), b))),
+        refresh(id(c))
       ),
       201
     )
   )
-  app.get("/attachments/:id", (c) =>
-    respond(c, Attachments.use((a) => a.read(id(c))).pipe(Effect.map((a) => new RawBody(a.bytes, a.mimeType))))
-  )
-  app.get("/tickets/:id/raw", (c) =>
-    respond(c, readTicketImage(id(c), c.req.query("path") ?? "").pipe(Effect.map((f) => new RawBody(f.bytes, f.mimeType, "no-store"))))
-  )
-  app.get("/tickets/:id/files", (c) => respond(c, listTicketFiles(id(c))))
-  app.get("/tickets/:id/file", (c) => respond(c, readTicketFile(id(c), c.req.query("path") ?? "")))
-  app.put("/tickets/:id/file", (c) => respond(c, body(c, WriteFileBody).pipe(Effect.flatMap((b) => writeTicketFile(id(c), b)))))
-  app.get("/tickets/:id/workspace", (c) =>
+  app.patch("/projects/:id/nodes/:nodeId", (c) =>
     respond(
       c,
-      Workspaces.use((w) => w.latestForTicket(id(c)).pipe(Effect.map((ws) => ws ?? null)))
+      body(c, UpdateNodeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.update(id(c), c.req.param("nodeId"), b))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.delete("/projects/:id/nodes/:nodeId", (c) =>
+    respond(c, Graph.use((g) => g.remove(id(c), c.req.param("nodeId"))).pipe(refresh(id(c))))
+  )
+  app.post("/projects/:id/edges", (c) =>
+    respond(
+      c,
+      body(c, CreateEdgeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.addEdge(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.delete("/projects/:id/edges", (c) =>
+    respond(
+      c,
+      body(c, CreateEdgeBody).pipe(
+        Effect.flatMap((b) => Graph.use((g) => g.removeEdge(id(c), b))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.get("/projects/:id/research", (c) =>
+    respond(
+      c,
+      Research.use((s) => s.list(id(c), c.req.query("q")))
+    )
+  )
+  app.post("/projects/:id/research", (c) =>
+    respond(
+      c,
+      body(c, CreateResearchBody).pipe(
+        Effect.flatMap((b) => Research.use((s) => s.save(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.put("/projects/:id/research/:itemId", (c) =>
+    respond(
+      c,
+      body(c, CreateResearchBody).pipe(
+        Effect.flatMap((b) => Research.use((s) => s.save(id(c), b, c.req.param("itemId")))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.delete("/projects/:id/research/:itemId", (c) =>
+    respond(c, Research.use((s) => s.remove(id(c), c.req.param("itemId"))).pipe(refresh(id(c))))
+  )
+  app.get("/projects/:id/timeline", (c) =>
+    respond(
+      c,
+      Timeline.use((s) => s.list(id(c), c.req.query()))
+    )
+  )
+  app.get("/projects/:id/context", (c) =>
+    respond(
+      c,
+      ContextCompiler.use((s) => s.preview(id(c), c.req.query("nodeId"), c.req.query("cwd")))
+    )
+  )
+  app.post("/projects/:id/context/compile", (c) =>
+    respond(
+      c,
+      ContextCompiler.use((s) => s.compileForProject(id(c)))
+    )
+  )
+
+  app.post("/hooks/ingest", (c) => respond(c, body(c, HookIngestBody).pipe(Effect.flatMap((b) => Observer.use((s) => s.ingest(b)))), 202))
+  app.get("/projects/:id/sessions", (c) =>
+    respond(
+      c,
+      Observer.use((s) => s.list(id(c)))
+    )
+  )
+  app.patch("/projects/:id/sessions/:sessionId", (c) =>
+    respond(
+      c,
+      body(c, AttachSessionBody).pipe(Effect.flatMap((b) => Observer.use((s) => s.attach(id(c), c.req.param("sessionId"), b.nodeId))))
+    )
+  )
+  app.get("/projects/:id/steward", (c) =>
+    respond(
+      c,
+      Steward.use((s) => s.list(id(c)))
+    )
+  )
+  app.post("/projects/:id/steward", (c) =>
+    respond(
+      c,
+      body(c, TriggerStewardBody).pipe(
+        Effect.flatMap((b) => Steward.use((s) => s.trigger(id(c), b, c.req.query("trigger") === "cli" ? "cli" : "manual")))
+      )
+    )
+  )
+  // ---- workspaces ----------------------------------------------------------------
+  app.get("/workspaces/:id/diff", (c) =>
+    respond(
+      c,
+      Workspaces.use((w) => w.diff(id(c)).pipe(Effect.map((d) => ({ ...d, patch: redactSecrets(d.patch) }))))
     )
   )
   app.post("/workspaces/:id/cleanup", (c) =>
@@ -218,197 +337,22 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     )
   )
 
-  // ---- sessions --------------------------------------------------------------------
-  app.get("/sessions", (c) =>
-    respond(
-      c,
-      Sessions.use((s) => s.list({ active: c.req.query("active") === "1", limit: 100 }))
-    )
-  )
-  app.get("/sessions/:id", (c) =>
-    respond(
-      c,
-      Sessions.use((s) => s.get(id(c)))
-    )
-  )
-  app.get("/sessions/:id/preview", (c) =>
-    respond(
-      c,
-      EventLog.use((e) => e.preview(id(c)))
-    )
-  )
-  // `?tail=N` returns the newest N events (ascending); `?before=<id>` pages further back.
-  app.get("/sessions/:id/history", (c) => {
-    const tail = Number(c.req.query("tail") ?? 0) || 0
-    const before = Number(c.req.query("before") ?? 0) || 0
-    return respond(
-      c,
-      EventLog.use((e) =>
-        e.history(id(c), {
-          after: Number(c.req.query("after") ?? 0) || 0,
-          ...(before > 0 && { before }),
-          ...(tail > 0 ? { tail: true, limit: Math.min(tail, 5000) } : { limit: 5000 })
-        })
-      )
-    )
-  })
-  app.get("/sessions/:id/events", (c) => {
-    const after = Number(c.req.query("after") ?? c.req.header("last-event-id") ?? 0) || 0
-    const sessionId = id(c)
-    return sseFromStream(c, runtime, Stream.unwrap(EventLog.use((e) => Effect.succeed(e.subscribe(sessionId, after)))), (e) => ({
-      id: String(e.id),
-      event: "agent",
-      data: JSON.stringify(e)
-    }))
-  })
-  app.post("/sessions/:id/prompt", (c) =>
-    respond(
-      c,
-      body(c, PromptBody).pipe(
-        Effect.flatMap((b) =>
-          Sessions.use((s) =>
-            s.prompt(id(c), b.text, "user", b.images, {
-              ...(b.model !== undefined && { model: b.model }),
-              ...(b.effort !== undefined && { effort: b.effort }),
-              ...(b.permissionMode !== undefined && { permissionMode: b.permissionMode })
-            })
-          )
-        ),
-        // Continuing an interrupted workflow step by hand resumes its run around that conversation.
-        Effect.tap(() => Workflows.use((w) => w.continueFromSession(id(c))))
-      )
-    )
-  )
-  app.post("/sessions/:id/interrupt", (c) =>
-    respond(
-      c,
-      Sessions.use((s) => s.interrupt(id(c)))
-    )
-  )
-  app.post("/sessions/:id/stop", (c) =>
-    respond(
-      c,
-      Sessions.use((s) => s.stop(id(c)))
-    )
-  )
-
-  // ---- account limits ---------------------------------------------------------------
-  app.get("/limits", (c) =>
-    respond(
-      c,
-      Limits.use((l) => l.list)
-    )
-  )
-
-  // ---- approvals -------------------------------------------------------------------
-  app.get("/approvals", (c) =>
-    respond(
-      c,
-      Approvals.use((a) => a.list({ pending: c.req.query("pending") === "1" }))
-    )
-  )
-  app.post("/approvals/:id/decision", (c) =>
-    respond(
-      c,
-      Effect.gen(function* () {
-        const b = yield* body(c, ApprovalDecisionBody)
-        const approval = yield* Approvals.use((a) => a.get(id(c)))
-        // Tool approvals and questions go back to the agent harness; memory proposals update the
-        // project's memory; workflow gates resume the run.
-        if (approval.kind === "memory") return yield* Memory.use((m) => m.resolve(approval.id, b.decision, "user", b.note))
-        if (approval.kind === "tool" || approval.kind === "question") {
-          return yield* Sessions.use((s) =>
-            s.resolveApproval(approval.id, b.decision, "user", b.note, {
-              ...(b.scope && { scope: b.scope }),
-              ...(b.answers && { answers: b.answers })
-            })
-          )
-        }
-        return yield* Workflows.use((w) => w.resolveApproval(approval.id, b.decision, "user", b.note))
+  // ---- static companion lens bundle ----------------------------------------------
+  if (config.webDistDir) {
+    const dist = config.webDistDir
+    const send = (c: { body: (b: Uint8Array<ArrayBuffer>, s: 200, h: Record<string, string>) => Response }, rel: string) => {
+      const file = serveStaticFile(dist, rel)
+      if (!file) return undefined
+      return c.body(file.bytes as Uint8Array<ArrayBuffer>, 200, {
+        "content-type": file.contentType,
+        "cache-control": rel.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-store",
+        "x-content-type-options": "nosniff"
       })
-    )
-  )
+    }
+    app.get("/", (c) => send(c, "index.html") ?? c.text("Companion UI not built", 404))
+    app.get("/index.html", (c) => send(c, "index.html") ?? c.text("Companion UI not built", 404))
+    app.get("/assets/*", (c) => send(c, c.req.path.slice(1)) ?? c.notFound())
+  }
 
-  // ---- workflows ---------------------------------------------------------------------
-  app.get("/workflows", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.definitions)
-    )
-  )
-  app.post("/workflows", (c) =>
-    respond(c, body(c, SaveWorkflowBody).pipe(Effect.flatMap((b) => Workflows.use((w) => w.save(b.yaml)))), 201)
-  )
-  app.post("/workflows/validate", (c) =>
-    respond(c, body(c, SaveWorkflowBody).pipe(Effect.flatMap((b) => Workflows.use((w) => w.validate(b.yaml)))))
-  )
-  app.get("/workflows/:id", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.definition(id(c)))
-    )
-  )
-  app.post("/tickets/:id/start-run", (c) =>
-    respond(c, body(c, StartRunBody).pipe(Effect.flatMap((b) => Workflows.use((w) => w.start(id(c), b)))), 201)
-  )
-  app.get("/tickets/:id/runs", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.list({ ticketId: id(c) }))
-    )
-  )
-  app.get("/runs", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.list({ status: c.req.query("status") || undefined }))
-    )
-  )
-  app.get("/runs/:id", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.get(id(c)))
-    )
-  )
-  app.post("/runs/:id/cancel", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.cancel(id(c)))
-    )
-  )
-  app.post("/runs/:id/resume", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.resume(id(c)))
-    )
-  )
-  app.post("/runs/:id/retry", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.retry(id(c)))
-    )
-  )
-  app.get("/artifacts/:id", (c) =>
-    respond(
-      c,
-      Workflows.use((w) => w.artifact(id(c)))
-    )
-  )
-
-  // ---- misc ------------------------------------------------------------------------
-  app.get("/harnesses/detect", (c) =>
-    respond(
-      c,
-      Harnesses.use((h) => h.detect(c.req.query("refresh") === "1"))
-    )
-  )
-  app.get("/activity", (c) =>
-    respond(
-      c,
-      Activity.use((a) => a.list({ limit: Number(c.req.query("limit") ?? 100) }))
-    )
-  )
-
-  app.notFound((c) => c.json({ error: "NotFound", message: `No route for ${c.req.method} ${c.req.path}` }, 404))
-  app.onError((err, c) => c.json({ error: "InternalError", message: err.message }, 500))
   return app
 }

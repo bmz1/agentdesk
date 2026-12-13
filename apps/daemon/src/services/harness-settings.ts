@@ -15,6 +15,7 @@ export const initialHarnessSettings = (): Settings => ({
     claude: { model: null, permissionMode: "ask", instructions: "" },
     codex: { model: null, permissionMode: "ask", instructions: "" },
     opencode: { model: null, permissionMode: "ask", instructions: "" },
+    antigravity: { model: null, permissionMode: "plan", instructions: "" },
     mock: { model: null, permissionMode: "ask", instructions: "" }
   }
 })
@@ -32,7 +33,13 @@ export class HarnessSettings extends Context.Service<
       const { use } = yield* Database
       const notices = yield* Notices
       const config = yield* DaemonConfig
-      const decode = Schema.decodeUnknownSync(SettingsSchema)
+      const decode = (value: unknown) => {
+        const raw = value as Partial<Settings>
+        return Schema.decodeUnknownSync(SettingsSchema)({
+          ...raw,
+          harnesses: { antigravity: initialHarnessSettings().harnesses.antigravity, ...raw.harnesses }
+        })
+      }
       const get = use((db) => {
         const stored = db.select().from(settings).where(eq(settings.key, key)).get()
         return stored ? decode(stored.value) : initialHarnessSettings()

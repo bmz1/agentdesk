@@ -1,6 +1,5 @@
-import type { HarnessError } from "@agentdesk/harness-core"
 import type { GitError, PullRequestError } from "@agentdesk/git"
-import type { WorkflowValidationError } from "@agentdesk/workflows"
+import type { HarnessError } from "@agentdesk/harness-core"
 import { Schema } from "effect"
 
 export class NotFound extends Schema.TaggedError<NotFound>()("NotFound", {
@@ -21,30 +20,10 @@ export class BadRequest extends Schema.TaggedError<BadRequest>()("BadRequest", {
   details: Schema.optional(Schema.Unknown)
 }) {}
 
-/** A save based on an outdated read: the file changed on disk since `baseVersion`. */
-export class StaleFile extends Schema.TaggedError<StaleFile>()("StaleFile", {
-  path: Schema.String,
-  version: Schema.String
-}) {
-  override get message() {
-    return `${this.path} changed on disk since it was opened`
-  }
-}
-
 export class DbError extends Schema.TaggedError<DbError>()("DbError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect())
 }) {}
 
 /** Every expected (typed) failure a daemon operation can produce. */
-export type AppError =
-  | NotFound
-  | Conflict
-  | BadRequest
-  | StaleFile
-  | DbError
-  | HarnessError
-  | GitError
-  | PullRequestError
-  | WorkflowValidationError
-  | Schema.SchemaError
+export type AppError = NotFound | Conflict | BadRequest | DbError | HarnessError | GitError | PullRequestError | Schema.SchemaError

@@ -7,6 +7,7 @@ import { HarnessError } from "./errors"
 import type { ApprovalResponse, HarnessAdapter, HarnessSession, PromptImage, StartInput } from "./types"
 
 export interface MockOptions {
+  readonly stewardResponse?: string
   /** Delay between streamed chunks. */
   readonly delayMs?: number
   /** Simulate a harness that only takes effort at launch (like Claude's `--effort`). */
@@ -68,6 +69,12 @@ export const makeMockAdapter = (options: MockOptions = {}): HarnessAdapter => {
           const base = options.delayMs ?? 15
           const delay = text.includes("[slow]") ? base * 10 : base
           const messageId = `m${turn}`
+          if (input.policy.env?.AGENTDESK_STEWARD === "1") {
+            yield* Effect.sleep(delay)
+            yield* emit({ type: "message.completed", messageId, text: options.stewardResponse ?? "{}" })
+            yield* emit({ type: "turn.completed", status: "success", usage: { inputTokens: 10, outputTokens: 2 }, costUsd: 0 })
+            return
+          }
           const planned = text.includes("[plan]")
           const plan = (done: number) =>
             emit({

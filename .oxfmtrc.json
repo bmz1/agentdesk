@@ -6,5 +6,5 @@
   "trailingComma": "none",
   "arrowParens": "always",
   "sortPackageJson": false,
-  "ignorePatterns": ["pnpm-lock.yaml", "**/*.md", "**/routeTree.gen.ts"]
+  "ignorePatterns": ["bun.lock", "**/*.md", "**/routeTree.gen.ts"]
 }
