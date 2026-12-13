@@ -144,6 +144,8 @@ export const TriggerStewardBody = Schema.Struct({
   job: StewardJobKind,
   nodeId: Schema.optional(Schema.NullOr(Schema.String)),
   compareNodeIds: Schema.optional(Schema.Array(Schema.String)),
+  /** For refresh_sources: the sources to re-read (ids or refs). Default: every pinned reference. */
+  sourceRefs: Schema.optional(Schema.Array(Schema.NonEmptyString)),
   harness: Schema.optional(HarnessId),
   model: Schema.optional(Schema.String)
 })

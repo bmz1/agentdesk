@@ -1,4 +1,5 @@
 import { applyAssembly, assemblyInstructions, noteRef, references } from "./assembly"
+import { applyRefresh, refreshable, refreshInstructions } from "./sources"
 import {
   shortRef,
   StewardPatch,
@@ -149,6 +150,9 @@ const make = Effect.gen(function* () {
         ["steward", "intakes"]
       )
       const perform = Effect.gen(function* () {
+        const refreshing =
+          body.job === "refresh_sources" ? yield* run(projectId, (db) => refreshable(db, projectId, body.sourceRefs)) : undefined
+        if (refreshing && !refreshing.length) return yield* new BadRequest({ message: "No pinned references to refresh" })
         const adapter = yield* registry.get(harness)
         const context = yield* compiler.preview(projectId, nodeId ?? undefined, delta?.session.cwd)
         const cwd = delta?.session.cwd ?? p.repoPath
@@ -180,11 +184,14 @@ const make = Effect.gen(function* () {
                 .run(),
             ["steward"]
           )
-        const memory = yield* run(projectId, (db) =>
-          body.job === "consolidate"
+        const memory = yield* run(projectId, (db) => ({
+          ...(body.job === "consolidate"
             ? consolidationEvidence(db, projectId)
-            : { brief: currentBrief(db, projectId).map((b) => ({ id: shortRef("b", b.id), text: b.text })) }
-        )
+            : { brief: currentBrief(db, projectId).map((b) => ({ id: shortRef("b", b.id), text: b.text })) }),
+          ...(refreshing && {
+            sources: refreshing.map((s) => ({ kind: s.kind, ref: s.ref, title: s.title, previousSnapshot: s.rawSnapshot.slice(0, 6000) }))
+          })
+        }))
         const evidence = {
           intake: intake && {
             rawInput: intake.rawInput,
@@ -207,7 +214,13 @@ const make = Effect.gen(function* () {
           cwd,
           model,
           instructions +
-            (intake ? "\n" + assemblyInstructions : body.job === "consolidate" ? "\n" + consolidateInstructions : "") +
+            (intake
+              ? "\n" + assemblyInstructions
+              : body.job === "consolidate"
+                ? "\n" + consolidateInstructions
+                : refreshing
+                  ? "\n" + refreshInstructions
+                  : "") +
             "\n" +
             redactSecrets(JSON.stringify(evidence))
         )
@@ -215,7 +228,8 @@ const make = Effect.gen(function* () {
           projectId,
           (db) => {
             const finishedAt = new Date().toISOString()
-            if (!intake && patch.upsertSources?.length) throw new BadRequest({ message: "Sources cannot be changed by this job" })
+            if (!intake && !refreshing && patch.upsertSources?.length)
+              throw new BadRequest({ message: "Sources cannot be changed by this job" })
             const consolidating = body.job === "consolidate"
             if (consolidating && (patch.upsertNodes?.length || patch.addEdges?.length))
               throw new BadRequest({ message: "Consolidation cannot change the graph" })
@@ -227,6 +241,8 @@ const make = Effect.gen(function* () {
             const resolve = (ref: string | null | undefined) => (ref && assembly ? assembly.resolve(ref) : ref)
             let mutationsCount = assembly?.count ?? 0
             if (consolidating) mutationsCount += pruneHarmfulBrief(db, projectId, finishedAt)
+            if (refreshing)
+              mutationsCount += applyRefresh(db, projectId, patch.upsertSources ?? [], new Set(refreshing.map((s) => s.ref)), finishedAt)
             if (!intake) {
               mutationsCount += applyBriefOps(db, projectId, patch.briefOps ?? [], "steward", finishedAt)
               for (const n of patch.upsertNodes ?? []) {
@@ -331,8 +347,8 @@ const make = Effect.gen(function* () {
   const trigger = (id: string, b: TriggerStewardBody, reason: StewardTrigger = "manual", sessionId?: string) => {
     return serialize(id)(
       Effect.gen(function* () {
-        if (b.job === "reconcile" || b.job === "consolidate") return [yield* execute(id, b, reason)]
-        if (b.job !== "digest") return yield* new BadRequest({ message: "Expected digest, reconcile or consolidate" })
+        if (b.job === "reconcile" || b.job === "consolidate" || b.job === "refresh_sources") return [yield* execute(id, b, reason)]
+        if (b.job !== "digest") return yield* new BadRequest({ message: "Expected digest, reconcile, consolidate or refresh_sources" })
         const rows = yield* run(id, (db) =>
           db
             .select()

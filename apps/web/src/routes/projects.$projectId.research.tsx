@@ -1,6 +1,9 @@
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { FileText, Pin, Search } from "lucide-react"
+import { FileText, Pin, RefreshCw, Search } from "lucide-react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { api } from "@/lib/api"
 import { useDeferredValue, useReducer } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Input, Select } from "@/components/ui/input"
@@ -17,6 +20,15 @@ function Research() {
   )
   const query = useDeferredValue(state.search)
   const { data: sources = [], error: sourceError } = useQuery(q.sources(id))
+  const qc = useQueryClient()
+  const refreshing = useMutation({
+    mutationFn: () => api.refreshSources(id),
+    onSuccess: ([run]) => {
+      toast.success("Sources refreshed · " + (run?.mutationsCount ?? 0) + " changes")
+      void qc.invalidateQueries({ queryKey: ["projects", id] })
+    },
+    onError: (e) => toast.error(e.message)
+  })
   const { data: items = [], isLoading, error } = useQuery(q.research(id, query, state.history))
   const { data: graph } = useQuery(q.graph(id))
   const { data: context, error: contextError } = useQuery(q.context(id, state.node || undefined))
@@ -74,6 +86,18 @@ function Research() {
           <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
             <Pin className="size-4" />
             Pinned sources · {sources.length}
+            {sources.some((s) => s.kind !== "note") && (
+              <Button
+                variant="outline"
+                className="ml-auto h-7"
+                disabled={refreshing.isPending}
+                onClick={() => refreshing.mutate()}
+                title="Re-read pinned references through the Steward's MCP tools"
+              >
+                <RefreshCw className={refreshing.isPending ? "animate-spin" : undefined} />
+                Refresh
+              </Button>
+            )}
           </h2>
           {!sources.length && (
             <p className="text-sm text-fg-muted">{sourceError?.message ?? "Paste notes or links into the context bar to pin them."}</p>

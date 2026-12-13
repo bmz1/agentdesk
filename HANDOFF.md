@@ -8,6 +8,12 @@
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
+### Phase 3: source refresh and drift
+
+- Steward `refresh_sources` re-reads pinned references (never notes) on explicit request only: `agentdesk refresh [ref...]`, the research page's Refresh button, or `POST /projects/:id/steward {"job":"refresh_sources","sourceRefs":[…]}`.
+- A first snapshot is a sync. A changed snapshot with a Steward `driftSummary` sets `drift_detected`, records `source_drifted`, shows an alert above every project view and a `[DRIFT]` line in context.md. The same patch may update tasks, brief items and retire findings. `POST /sources/:ref/ack` (or `agentdesk source <ref> --ack`) clears the alert.
+- CLI: `agentdesk pin <ref> [--kind]`, `agentdesk pin --note`, `agentdesk source [ref]`. No migration.
+
 ### Memory redesign (after Phase 2)
 
 - Migration 4 (`itemized_memory`) itemizes the brief (`brief_items`), adds validity windows and content hashes to research, and lets consolidation collapse timeline events. Restart the daemon to apply it. Design and rationale: [docs/memory.md](docs/memory.md).

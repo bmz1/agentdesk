@@ -8,6 +8,7 @@ import type {
   Project,
   CompiledContext,
   MemoryRecord,
+  PinnedSource,
   ResearchItem,
   TimelineEvent,
   StewardRun
@@ -327,6 +328,96 @@ const sync = Command.make("sync", {}, () =>
   })
 ).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
 
+const sourceKinds = ["jira", "confluence", "slack", "github", "linear", "url"] as const
+const inferKind = (ref: string): (typeof sourceKinds)[number] =>
+  /^https?:\/\//.test(ref)
+    ? /github\.com/.test(ref)
+      ? "github"
+      : /slack\.com/.test(ref)
+        ? "slack"
+        : /linear\.app/.test(ref)
+          ? "linear"
+          : /atlassian\.net\/wiki|confluence\./.test(ref)
+            ? "confluence"
+            : /atlassian\.net/.test(ref)
+              ? "jira"
+              : "url"
+    : /^[A-Z][A-Z0-9_]+-\d+$/.test(ref)
+      ? "jira"
+      : "url"
+const sourceLine = (s: PinnedSource) =>
+  pad(s.id.slice(0, 8), 8) +
+  "  " +
+  pad(s.kind, 10) +
+  " " +
+  (s.driftDetected ? "[drift] " : "") +
+  (s.kind === "note" ? s.title : s.ref + (s.title !== s.ref ? " · " + s.title : "")) +
+  (s.lastSyncedAt ? "" : s.kind === "note" ? "" : " (reference only)")
+
+const pin = Command.make(
+  "pin",
+  {
+    ref: Argument.String("ref").pipe(Argument.optional),
+    kind: Flag.Literals("kind", sourceKinds).pipe(Flag.optional),
+    note: Flag.String("note").pipe(Flag.withDescription("Pin pasted text instead of a reference"), Flag.optional),
+    title: Flag.String("title").pipe(Flag.optional)
+  },
+  ({ ref, kind, note, title }) =>
+    Effect.gen(function* () {
+      if (Option.isSome(ref) === Option.isSome(note)) return yield* fail('Pass a reference or --note "text"', Exit.usage)
+      const { d, base } = yield* current
+      const body = Option.isSome(note)
+        ? { kind: "note", ref: "note", rawSnapshot: note.value, title: Option.getOrUndefined(title) }
+        : {
+            kind: Option.getOrElse(kind, () => inferKind(ref.pipe(Option.getOrThrow))),
+            ref: Option.getOrThrow(ref),
+            title: Option.getOrUndefined(title)
+          }
+      const row = yield* d.post<PinnedSource>(base + "/sources", body)
+      yield* emit(row, () => ["Pinned " + sourceLine(row)])
+    })
+).pipe(Command.withDescription("Pin a Jira key, link or note as a project source"), Command.provide(Daemon.layer))
+
+const source = Command.make(
+  "source",
+  {
+    ref: Argument.String("ref").pipe(Argument.optional),
+    ack: Flag.Boolean("ack").pipe(Flag.withDescription("Acknowledge detected drift"), Flag.withDefault(false))
+  },
+  ({ ref, ack }) =>
+    Effect.gen(function* () {
+      const { d, base } = yield* current
+      if (Option.isNone(ref)) {
+        const rows = yield* d.get<PinnedSource[]>(base + "/sources")
+        return yield* emit(rows, () => (rows.length ? rows.map(sourceLine) : ["No pinned sources"]))
+      }
+      const path = base + "/sources/" + encodeURIComponent(ref.value)
+      const row = ack ? yield* d.post<PinnedSource>(path + "/ack") : yield* d.get<PinnedSource>(path)
+      yield* emit(row, () => [
+        sourceLine(row),
+        ...(row.driftSummary ? [(row.driftDetected ? "Drift: " : "Last drift (acknowledged): ") + row.driftSummary] : []),
+        "Last synced: " + (row.lastSyncedAt ?? "never"),
+        ...(row.summary ? ["", row.summary] : []),
+        ...(row.rawSnapshot && row.rawSnapshot !== row.summary ? ["", row.rawSnapshot] : [])
+      ])
+    })
+).pipe(Command.withDescription("List pinned sources, or show one (--ack clears its drift alert)"), Command.provide(Daemon.layer))
+
+const refreshSources = Command.make("refresh", { refs: Argument.String("ref").pipe(Argument.variadic()) }, ({ refs }) =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const runs = yield* d.post<StewardRun[]>(base + "/steward?trigger=cli", {
+      job: "refresh_sources",
+      sourceRefs: refs.length ? refs : undefined
+    })
+    const drifted = (yield* d.get<PinnedSource[]>(base + "/sources")).filter((s) => s.driftDetected)
+    yield* emit({ runs, drifted }, () => [
+      ...runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"),
+      ...drifted.map((s) => "[drift] " + s.ref + ": " + (s.driftSummary ?? ""))
+    ])
+  })
+).pipe(Command.withDescription("Re-read pinned sources through your harness and flag drift"), Command.provide(Daemon.layer))
+
 const consolidate = Command.make("consolidate", {}, () =>
   Effect.gen(function* () {
     const { d, base } = yield* current
@@ -360,6 +451,9 @@ export const app = root.pipe(
     show,
     timeline,
     note,
+    pin,
+    source,
+    refreshSources,
     sync,
     consolidate,
     mcp,

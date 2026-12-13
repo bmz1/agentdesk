@@ -10,6 +10,7 @@ import {
   UpdateNodeBody,
   CreateEdgeBody,
   CreateResearchBody,
+  CreateSourceBody,
   RetireResearchBody,
   BriefOpsBody,
   CreateProjectBody,
@@ -29,6 +30,7 @@ import { Graph } from "../services/graph"
 import { Timeline } from "../services/timeline"
 import { Research } from "../services/research"
 import { Memory } from "../services/memory"
+import { Sources } from "../services/sources"
 import { ContextCompiler } from "../services/context-compiler"
 import { Database } from "../services/database"
 import { HarnessSettings } from "../services/harness-settings"
@@ -170,13 +172,34 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       202
     )
   )
+  const refresh = (id: string) => Effect.tap(() => ContextCompiler.use((s) => s.refresh(id)))
+  const source = (c: { req: { param: (k: string) => string } }) => decodeURIComponent(c.req.param("sourceId"))
   app.get("/projects/:id/sources", (c) =>
     respond(
       c,
-      Intakes.use((i) => i.sources(id(c)))
+      Sources.use((s) => s.list(id(c)))
     )
   )
-  const refresh = (id: string) => Effect.tap(() => ContextCompiler.use((s) => s.refresh(id)))
+  app.post("/projects/:id/sources", (c) =>
+    respond(
+      c,
+      body(c, CreateSourceBody).pipe(
+        Effect.flatMap((b) => Sources.use((s) => s.pin(id(c), b))),
+        refresh(id(c))
+      ),
+      201
+    )
+  )
+  app.get("/projects/:id/sources/:sourceId", (c) =>
+    respond(
+      c,
+      Sources.use((s) => s.get(id(c), source(c)))
+    )
+  )
+  app.post("/projects/:id/sources/:sourceId/ack", (c) =>
+    respond(c, Sources.use((s) => s.acknowledge(id(c), source(c))).pipe(refresh(id(c))))
+  )
+  app.delete("/projects/:id/sources/:sourceId", (c) => respond(c, Sources.use((s) => s.remove(id(c), source(c))).pipe(refresh(id(c)))))
   app.patch("/projects/:id", (c) =>
     respond(
       c,

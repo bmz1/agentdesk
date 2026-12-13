@@ -9,6 +9,7 @@ import { Graph } from "./services/graph"
 import { Timeline } from "./services/timeline"
 import { Research } from "./services/research"
 import { Memory } from "./services/memory"
+import { Sources } from "./services/sources"
 import { ContextCompiler } from "./services/context-compiler"
 import { Database } from "./services/database"
 import { HarnessSettings } from "./services/harness-settings"
@@ -34,6 +35,7 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
     Graph.layer,
     Research.layer,
     Memory.layer,
+    Sources.layer,
     Timeline.layer,
     ProjectsLive,
     WorkspacesLive,
