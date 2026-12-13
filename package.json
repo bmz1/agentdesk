@@ -21,6 +21,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
+    "e2e": "node apps/web/e2e/lens.cjs",
     "test:watch": "vitest"
   },
   "overrides": {
@@ -36,6 +37,7 @@
     "effect": "4.1.4",
     "oxfmt": "0.79.0",
     "oxlint": "1.94.0",
+    "playwright-core": "1.65.2",
     "typescript": "~5.9.3",
     "vitest": "^5.1.0"
   }

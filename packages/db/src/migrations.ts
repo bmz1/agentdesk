@@ -202,5 +202,6 @@ CREATE TABLE settings (
 );
 `
   },
-  { id: 2, name: "research_file_stamps", sql: "ALTER TABLE research_items ADD COLUMN file_stamps TEXT;" }
+  { id: 2, name: "research_file_stamps", sql: "ALTER TABLE research_items ADD COLUMN file_stamps TEXT;" },
+  { id: 3, name: "steward_test_status", sql: "ALTER TABLE steward_runs ADD COLUMN test_status TEXT;" }
 ]

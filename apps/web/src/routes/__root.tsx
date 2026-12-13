@@ -20,7 +20,7 @@ function RootLayout() {
             <Compass className="size-4 text-accent" />
             <span>AgentDesk</span>
           </Link>
-          <span className="text-xs text-fg-muted">Harness Extension · Companion Lens</span>
+          <span className="hidden text-xs text-fg-muted sm:inline">Companion Lens</span>
         </div>
         <div className="flex items-center gap-1">
           <Link to="/settings">
@@ -34,7 +34,7 @@ function RootLayout() {
           </Button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 p-6">
+      <main className="mx-auto w-full max-w-[1480px] flex-1 p-4 md:p-7">
         <Outlet />
       </main>
     </div>

@@ -1,6 +1,8 @@
+import { Intakes } from "../services/intakes"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { extname, resolve, sep } from "node:path"
 import {
+  CreateIntakeBody,
   AttachSessionBody,
   HookIngestBody,
   TriggerStewardBody,
@@ -136,7 +138,7 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
       Projects.use((p) => p.list)
     )
   )
-  app.post("/projects", (c) => respond(c, body(c, CreateProjectBody).pipe(Effect.flatMap((b) => Projects.use((p) => p.create(b)))), 201))
+  app.post("/projects", (c) => respond(c, body(c, CreateProjectBody).pipe(Effect.flatMap((b) => Intakes.use((i) => i.register(b)))), 201))
   app.get("/projects/for-cwd", (c) =>
     respond(
       c,
@@ -147,6 +149,28 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     respond(
       c,
       Projects.use((p) => p.get(id(c)))
+    )
+  )
+  app.get("/projects/:id/intakes", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.list(id(c)))
+    )
+  )
+  app.post("/projects/:id/intakes", (c) =>
+    respond(c, body(c, CreateIntakeBody).pipe(Effect.flatMap((b) => Intakes.use((i) => i.create(id(c), b)))), 202)
+  )
+  app.post("/projects/:id/intakes/:intakeId/assemble", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.assemble(id(c), c.req.param("intakeId"))),
+      202
+    )
+  )
+  app.get("/projects/:id/sources", (c) =>
+    respond(
+      c,
+      Intakes.use((i) => i.sources(id(c)))
     )
   )
   const refresh = (id: string) => Effect.tap(() => ContextCompiler.use((s) => s.refresh(id)))

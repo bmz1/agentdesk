@@ -79,3 +79,12 @@ echo '{"brief":"From Antigravity"}'
   expect(readFileSync(join(cwd, "prompt"), "utf8")).toContain("reconcile")
   expect((await api.get("/projects/" + id)).brief).toBe("From Antigravity")
 })
+
+it("reports the most recent test result separately from Steward success", async ({ onTestFinished }) => {
+  const { daemon, api } = await startTestDaemon()
+  onTestFinished(daemon.stop)
+  const { id } = await api.post("/projects", { name: "Demo", repoPath: makeRepo(), defaultHarness: "mock", testCommand: "exit 1" })
+  const url = "/projects/" + id + "/steward"
+  await api.post(url, { job: "reconcile" })
+  expect((await api.get(url))[0]).toMatchObject({ status: "completed", testStatus: "failed" })
+})

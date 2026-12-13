@@ -3,10 +3,19 @@
 ## 1. Current State
 
 - **Branch:** `rewrite/extension` (branched from `main` at `45417dc`).
-- Phase 0 was committed as `8ce264c`. Phase 1 is implemented in the working tree, including Antigravity. Phase 2 is next.
-- Restart the daemon for migration 2 (`research_file_stamps`). Existing research gets a baseline on its first staleness check. The workspace now uses Bun. See [AGENTS.md](AGENTS.md) for current commands.
+- Phase 0 was committed as `8ce264c`. Phase 1 including Antigravity was committed as `1f940be`. Phase 2 is implemented in the working tree and verified locally with the mock Steward.
+- Restart the daemon for migrations 2 (`research_file_stamps`) and 3 (`steward_test_status`). Existing research gets a baseline on its first staleness check. The workspace now uses Bun. See [AGENTS.md](AGENTS.md) for current commands.
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
+
+### Using Phase 2
+
+- Run `bun run build` and restart the daemon. Open the URL printed by `agentdesk ui`. Register a local repository and provide optional initial context. Select `mock` for a local walkthrough without provider calls. The project header accepts more context with Cmd/Ctrl+Enter. The CLI accepts `agentdesk intake "notes and references"` or piped text.
+- Project registration saves the initial note and pinned references in the same transaction. The daemon saves subsequent notes before starting assembly. It passes the input to the selected read-only harness for repository inspection and MCP lookups. A reference without a snapshot stays marked **Reference only**. Paste missing details into the context bar. Failed intakes can be retried from the project header.
+- The project routes now include the mind map, session attachment, timeline, research search, pinned sources and context preview. Last checks reports the configured test command's result from reconciliation. Intake does not execute the test command.
+- Use arrow keys to navigate the map, or Home and End to jump to the first and last cards. The inspector lists task prerequisites. The Steward can link new tasks and evidence within one proposal. Follow-up intakes preserve completed work and cannot add blockers to existing tasks.
+- Validation passed formatting, lint, typecheck, build, 86 Vitest tests and an isolated Chromium walkthrough. After building, run `bun run e2e` to reproduce it. Install Chromium with `bunx playwright-core install chromium` if needed. The test uses a mock Steward, a simulated Codex hook, live session attachment, follow-up notes from the browser and CLI, research search, reload and a mobile viewport. It prints a temporary directory with screenshots and a report.
+- Real provider/MCP reads remain unverified. Antigravity's read-only policy disables MCP tools. Phase 3 source refresh and drift detection are still pending.
 
 ### Using Phase 1
 

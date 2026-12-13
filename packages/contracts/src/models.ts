@@ -194,6 +194,7 @@ export const StewardRun = Schema.Struct({
   harness: HarnessId,
   model: NullableString,
   status: StewardRunStatus,
+  testStatus: Schema.NullOr(Schema.Literals(["passed", "failed", "timeout"])),
   inputSummary: Schema.String,
   mutationsCount: Schema.Number,
   usage: Schema.NullOr(StewardUsage),

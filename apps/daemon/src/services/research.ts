@@ -48,7 +48,13 @@ export function flagStale(db: Db, id: string) {
   }
   return changed
 }
-export function saveResearch(db: Db, projectId: string, b: CreateResearchBody, id?: string, upsert = false) {
+export function saveResearch(
+  db: Db,
+  projectId: string,
+  b: CreateResearchBody,
+  id?: string,
+  mode: "insert" | "upsert" | "deduplicate" = "insert"
+) {
   if (!b.citations.length || b.citations.some((c) => !c.ref.trim())) throw new BadRequest({ message: "Research requires citations" })
   const nodeId = b.nodeId ?? null
   if (nodeId !== null) requireNode(db, projectId, nodeId)
@@ -62,12 +68,24 @@ export function saveResearch(db: Db, projectId: string, b: CreateResearchBody, i
     fileStamps: stamps(db, projectId, nodeId, b.citations),
     updatedAt
   }
-  if (upsert)
-    id = db
+  if (mode !== "insert") {
+    const match = db
       .select()
       .from(items)
-      .where(and(eq(items.projectId, projectId), eq(items.title, b.title), nodeId ? eq(items.nodeId, nodeId) : isNull(items.nodeId)))
-      .get()?.id
+      .where(
+        and(
+          eq(items.projectId, projectId),
+          eq(items.title, b.title),
+          nodeId ? eq(items.nodeId, nodeId) : isNull(items.nodeId),
+          mode === "deduplicate"
+            ? and(eq(items.finding, b.finding), eq(items.citations, data.citations), eq(items.stale, false))
+            : undefined
+        )
+      )
+      .get()
+    if (match && mode === "deduplicate") return undefined
+    id = match?.id
+  }
   const row = id
     ? db
         .update(items)
@@ -113,6 +131,7 @@ const make = Effect.gen(function* () {
         const query = q
           ?.trim()
           .split(/\s+/)
+          .filter(Boolean)
           .map((w) => '"' + w.replaceAll('"', '""') + '"')
           .join(" ")
         return db

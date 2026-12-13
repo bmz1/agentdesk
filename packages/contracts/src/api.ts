@@ -17,6 +17,7 @@ import { Citation, HarnessDefaults } from "./models"
 /** Request bodies validated at the HTTP boundary. */
 
 export const CreateProjectBody = Schema.Struct({
+  initialContext: Schema.optional(Schema.NonEmptyString),
   name: Schema.NonEmptyString,
   key: Schema.optional(Schema.String),
   repoPath: Schema.NonEmptyString,

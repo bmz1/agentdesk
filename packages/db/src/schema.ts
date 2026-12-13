@@ -133,6 +133,7 @@ export const stewardRuns = sqliteTable(
     harness: text("harness").notNull(),
     model: text("model"),
     status: text("status").notNull(),
+    testStatus: text("test_status"),
     inputSummary: text("input_summary").notNull().default(""),
     mutationsCount: integer("mutations_count").notNull().default(0),
     usage: json<StoredStewardUsage | null>("usage"),

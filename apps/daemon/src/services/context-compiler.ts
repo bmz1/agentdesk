@@ -204,7 +204,12 @@ const make = Effect.gen(function* () {
                   ),
                   section(
                     "Pinned Sources",
-                    sources.map((s) => line((s.driftDetected ? "[DRIFT DETECTED] " : "") + s.ref + " " + s.title)),
+                    sources.map((s) =>
+                      line(
+                        (s.driftDetected ? "[DRIFT DETECTED] " : "") +
+                          (s.kind === "note" ? s.title : s.title === s.ref ? s.ref : s.ref + " " + s.title)
+                      )
+                    ),
                     220
                   )
                 ].join("\n")

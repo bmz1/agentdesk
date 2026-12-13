@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
-import type { CreateProjectBody, Project, UpdateProjectBody } from "@agentdesk/contracts"
+import { recordIntake } from "./assembly"
+import type { CreateProjectBody, Project, ProjectIntake, UpdateProjectBody } from "@agentdesk/contracts"
 import { projects, workspaces } from "@agentdesk/db"
 import * as Git from "@agentdesk/git"
 import { asc, eq } from "drizzle-orm"
@@ -46,7 +47,10 @@ export interface ProjectsShape {
   readonly get: (id: string) => Effect.Effect<Project, NotFound | DbError>
   /** Locate the registered project matching a repo directory or one of its worktrees. */
   readonly forCwd: (cwd: string) => Effect.Effect<Project | undefined, DbError>
-  readonly create: (body: CreateProjectBody) => Effect.Effect<Project, BadRequest | Conflict | DbError>
+  readonly register: (
+    body: CreateProjectBody
+  ) => Effect.Effect<{ project: Project; intake?: ProjectIntake }, BadRequest | Conflict | DbError>
+  readonly create: (body: Omit<CreateProjectBody, "initialContext">) => Effect.Effect<Project, BadRequest | Conflict | DbError>
   readonly update: (id: string, body: UpdateProjectBody) => Effect.Effect<Project, NotFound | BadRequest | DbError>
   readonly remove: (id: string) => Effect.Effect<void, NotFound | DbError>
 }
@@ -66,7 +70,7 @@ export const deriveKey = (name: string) => {
 export const ProjectsLive = Layer.effect(
   Projects,
   Effect.gen(function* () {
-    const { use } = yield* Database
+    const { use, tx } = yield* Database
     const notices = yield* Notices
     const defaults = yield* HarnessSettings
     const withProcesses = Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, yield* ChildProcessSpawner.ChildProcessSpawner)
@@ -112,7 +116,9 @@ export const ProjectsLive = Layer.effect(
       return undefined
     })
 
-    const create = Effect.fn("Projects.create")(function* (body: CreateProjectBody) {
+    const register = Effect.fn("Projects.register")(function* (body: CreateProjectBody) {
+      if (body.initialContext !== undefined && !body.initialContext.trim())
+        return yield* new BadRequest({ message: "Enter project context" })
       const configured = yield* defaults.get
       const repoPath = yield* validateRepo(body.repoPath)
       const key = (body.key?.trim() || deriveKey(body.name)).toUpperCase().replace(/[^A-Z0-9]/g, "")
@@ -140,10 +146,13 @@ export const ProjectsLive = Layer.effect(
         createdAt: now,
         updatedAt: now
       }
-      yield* use((db) => db.insert(projects).values(row).run())
+      const intake = yield* tx((db) => {
+        db.insert(projects).values(row).run()
+        return body.initialContext ? recordIntake(db, row.id, body.initialContext) : undefined
+      })
       yield* notices.publish({ topic: "projects", projectId: row.id })
       yield* Effect.annotateCurrentSpan({ projectId: row.id, key })
-      return toProject(row)
+      return { project: toProject(row), intake }
     })
 
     const update = Effect.fn("Projects.update")(function* (id: string, body: UpdateProjectBody) {
@@ -185,7 +194,8 @@ export const ProjectsLive = Layer.effect(
       list: use((db) => db.select().from(projects).orderBy(asc(projects.name)).all().map(toProject)),
       get,
       forCwd,
-      create,
+      register,
+      create: (body) => register(body).pipe(Effect.map((result) => result.project)),
       update,
       remove
     })

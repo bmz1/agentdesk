@@ -1,3 +1,4 @@
+import { Intakes } from "./services/intakes"
 import { type HarnessAdapter, NodeProcessLayer } from "@agentdesk/harness-core"
 import { Layer, ManagedRuntime } from "effect"
 import { DaemonConfigLive, type DaemonConfigShape } from "./config"
@@ -39,7 +40,7 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
   ).pipe(Layer.provideMerge(infra))
   const compiler = ContextCompiler.layer.pipe(Layer.provideMerge(core))
   const steward = Steward.layer.pipe(Layer.provideMerge(compiler))
-  return Observer.layer.pipe(Layer.provideMerge(steward))
+  return Layer.merge(Observer.layer, Intakes.layer).pipe(Layer.provideMerge(steward))
 }
 
 export type AppLayer = ReturnType<typeof makeAppLayer>

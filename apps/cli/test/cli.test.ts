@@ -195,3 +195,13 @@ it("uses Antigravity conversation metadata and explicit sync for planner turns",
   expect((await api.get(root + "/sessions"))[0]).toMatchObject({ externalSessionId: "ag1", transcriptPath, lastDigestCursor: 0 })
   expect((await exec("sync", "--json")).json().map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
 })
+
+it("accepts intake arguments and piped notes verbatim", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "mock" })
+  const exec = cli(daemonEnv(daemon.url), cwd, "More notes\nENG-22\n")
+  expect((await exec("intake", "Initial notes", "--json")).json().rawInput).toBe("Initial notes")
+  expect((await exec("intake", "--json")).json().rawInput).toBe("More notes\nENG-22\n")
+})

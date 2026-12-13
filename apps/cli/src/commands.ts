@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { harnesses, hook, installHooks, repoRoot } from "./hooks"
-import type { ChangeNotice, Project, CompiledContext, ResearchItem, TimelineEvent, StewardRun } from "@agentdesk/contracts"
+import type { ChangeNotice, ProjectIntake, Project, CompiledContext, ResearchItem, TimelineEvent, StewardRun } from "@agentdesk/contracts"
 import { Cause, Console, Effect, Option, Stream } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import pkg from "../package.json" with { type: "json" }
@@ -203,6 +204,17 @@ const note = Command.make("note", { finding: Argument.String("finding"), cite: F
     yield* emit(row, () => ["Recorded " + row.id])
   })
 ).pipe(Command.withDescription("Save a cited finding"), Command.provide(Daemon.layer))
+const intake = Command.make("intake", { context: Argument.String("context").pipe(Argument.optional) }, ({ context }) =>
+  Effect.gen(function* () {
+    const { stdin } = yield* CliEnv
+    const rawInput = Option.getOrElse(context, () => stdin ?? (process.stdin.isTTY ? "" : readFileSync(0, "utf8")))
+    if (!rawInput.trim()) return yield* fail("Pass project context or pipe it to agentdesk intake", Exit.usage)
+    const { d, base } = yield* current
+    const row = yield* d.post<ProjectIntake>(base + "/intakes", { rawInput })
+    yield* emit(row, () => ["Saved intake " + row.id + " · " + row.status])
+  })
+).pipe(Command.withDescription("Assemble context from notes and references, including piped input"), Command.provide(Daemon.layer))
+
 const sync = Command.make("sync", {}, () =>
   Effect.gen(function* () {
     const { d, base } = yield* current
@@ -213,7 +225,7 @@ const sync = Command.make("sync", {}, () =>
 ).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
 
 export const app = root.pipe(
-  Command.withSubcommands([init, hookCmd, brief, research, timeline, note, sync, status, projects, ui, events, skill])
+  Command.withSubcommands([init, intake, hookCmd, brief, research, timeline, note, sync, status, projects, ui, events, skill])
 )
 
 /** Renders a failure (JSON on stdout under --json, else stderr) and returns its exit code. */

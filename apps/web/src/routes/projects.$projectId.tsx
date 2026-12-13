@@ -1,71 +1,126 @@
-import { useQuery } from "@tanstack/react-query"
-import { createFileRoute, Link } from "@tanstack/react-router"
-import { ArrowLeft, GitBranch, Layers } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
+import { ArrowUp, ChevronRight, GitBranch, History, Library, Network, Plus, LoaderCircle } from "lucide-react"
+import { useReducer } from "react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { Textarea } from "@/components/ui/input"
+import { api } from "@/lib/api"
 import { q } from "@/lib/queries"
 
-export const Route = createFileRoute("/projects/$projectId")({
-  component: ProjectDetail
-})
+export const Route = createFileRoute("/projects/$projectId")({ component: ProjectDetail })
+
+function Intake({ id, harness }: { id: string; harness: string }) {
+  const qc = useQueryClient()
+  const [draft, dispatch] = useReducer(
+    (_: string, a: { type: "draft"; value: string } | { type: "clear" }) => (a.type === "clear" ? "" : a.value),
+    ""
+  )
+  const { data: rows = [] } = useQuery(q.intakes(id))
+  const { data: runs = [] } = useQuery(q.runs(id))
+  const busy = rows.filter((r) => r.status === "processing").length
+  const waiting = rows.filter((r) => r.status === "failed" || r.status === "pending")
+  const submit = useMutation({
+    mutationFn: (retry: string | null) => (retry ? api.retryIntake(id, retry) : api.intake(id, draft)),
+    onSuccess: (_, retry) => {
+      if (!retry) dispatch({ type: "clear" })
+      void qc.invalidateQueries({ queryKey: ["projects", id] })
+    },
+    onError: (e) => toast.error(e.message)
+  })
+  return (
+    <section className="space-y-2">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (draft.trim() && !submit.isPending) submit.mutate(null)
+        }}
+        className="flex items-center gap-3 rounded-xl border bg-bg-elevated p-2 pl-4 shadow-xs focus-within:border-accent"
+      >
+        <Plus className="size-4 shrink-0 text-fg-muted" />
+        <Textarea
+          aria-label="Add context"
+          accessKey="i"
+          rows={draft ? 3 : 1}
+          className="min-w-0 flex-1 border-0 bg-transparent px-0 focus:ring-0"
+          placeholder="Add context, Jira keys, links or notes…"
+          value={draft}
+          disabled={submit.isPending}
+          onChange={(e) => dispatch({ type: "draft", value: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit()
+          }}
+        />
+        <span className="hidden text-xs text-fg-muted md:inline">{harness} · ⌘ / Ctrl ↵</span>
+        <Button type="submit" disabled={!draft.trim() || submit.isPending} className="h-8">
+          <ArrowUp />
+          Assemble
+        </Button>
+      </form>
+      {busy > 0 && (
+        <p role="status" className="flex items-center gap-2 text-xs text-fg-muted">
+          <LoaderCircle className="size-4 animate-spin" />
+          Assembling context with {harness}…
+        </p>
+      )}
+      {waiting.map((row) => (
+        <div key={row.id} className="flex items-center gap-3 rounded-lg border bg-bg p-3 text-xs">
+          <div className="min-w-0 flex-1">
+            <p>{row.status === "failed" ? "Assembly failed. Your notes are saved." : "Awaiting assembly"}</p>
+            <p className="truncate text-fg-muted">{row.rawInput}</p>
+            {row.status === "failed" && (
+              <p className="wrap-anywhere text-danger">{runs.find((r) => r.id === row.stewardRunId)?.error?.split("\n")[0]}</p>
+            )}
+          </div>
+          <Button variant="outline" disabled={submit.isPending} onClick={() => submit.mutate(row.id)}>
+            {row.status === "failed" ? "Retry" : "Assemble"}
+          </Button>
+        </div>
+      ))}
+    </section>
+  )
+}
 
 function ProjectDetail() {
   const { projectId } = Route.useParams()
-  const { data: project, isLoading } = useQuery(q.project(projectId))
-  const { data: workspaces = [] } = useQuery(q.projectWorkspaces(projectId))
-
-  if (isLoading) return <p className="text-sm text-fg-muted">Loading project…</p>
-  if (!project) return <p className="text-sm text-danger">Project not found.</p>
-
+  const { data: p, isLoading, error } = useQuery(q.project(projectId))
+  if (!p) return <p>{isLoading ? "Loading project…" : (error?.message ?? "Project unavailable")}</p>
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="space-y-1">
-          <Link to="/" className="inline-flex items-center gap-1 text-xs text-fg-muted hover:text-fg">
-            <ArrowLeft className="size-3.5" />
+    <div className="space-y-4" key={p.id}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm">
+          <Link to="/" className="text-fg-muted hover:text-fg">
             Projects
           </Link>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-semibold">{project.name}</h1>
-            <Badge tone="outline">{project.key}</Badge>
-            <Badge>{project.status}</Badge>
-          </div>
-          <p className="font-mono text-xs text-fg-muted">
-            {project.repoPath} · default branch {project.defaultBranch}
-          </p>
+          <ChevronRight className="size-4 text-fg-muted" />
+          <h1 className="text-xl font-semibold tracking-tight">{p.name}</h1>
         </div>
+        <span className="flex items-center gap-1.5 font-mono text-xs text-fg-muted" title={p.repoPath}>
+          <GitBranch className="size-3.5" />
+          {p.defaultBranch} · {p.key}
+        </span>
       </div>
-
-      {project.brief && (
-        <section className="rounded-xl border border-border bg-bg p-4">
-          <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-fg-muted">Living Brief</h2>
-          <p className="whitespace-pre-wrap text-sm">{project.brief}</p>
-        </section>
-      )}
-
-      <section className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-xl border border-dashed border-border bg-bg-subtle p-4">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Layers className="size-4 text-accent" />
-            Feature Mind Map
-          </div>
-          <p className="mt-1 text-xs text-fg-muted">
-            Goal, explorations, POC variants, dead ends, and remaining tasks arrive in Phases 1–2.
-          </p>
-        </div>
-        <div className="rounded-xl border border-dashed border-border bg-bg-subtle p-4">
-          <div className="text-sm font-medium">Unified Timeline</div>
-          <p className="mt-1 text-xs text-fg-muted">
-            Chronological stream of intakes, pinned source changes, harness sessions, and Git commits.
-          </p>
-        </div>
-        <div className="rounded-xl border border-dashed border-border bg-bg-subtle p-4">
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <GitBranch className="size-4 text-accent" />
-            Worktrees ({workspaces.length})
-          </div>
-          <p className="mt-1 text-xs text-fg-muted">Isolated branches allocated for parallel variants and tasks.</p>
-        </div>
-      </section>
+      <Intake id={p.id} harness={p.stewardHarness ?? p.defaultHarness} />
+      <nav className="flex gap-5 border-b text-[13px] font-medium text-fg-muted" aria-label="Project views">
+        {(
+          [
+            { to: "/projects/$projectId/map", title: "Mind map", icon: Network },
+            { to: "/projects/$projectId/timeline", title: "Timeline", icon: History },
+            { to: "/projects/$projectId/research", title: "Research", icon: Library }
+          ] as const
+        ).map(({ to, title, icon: Icon }) => (
+          <Link
+            className="flex items-center gap-2 border-b-2 border-transparent py-2 hover:text-fg aria-[current=page]:border-accent aria-[current=page]:text-fg"
+            key={to}
+            to={to}
+            params={{ projectId }}
+          >
+            <Icon className="size-4" />
+            {title}
+          </Link>
+        ))}
+      </nav>
+      <Outlet />
     </div>
   )
 }

@@ -1,11 +1,12 @@
+import type { HarnessId } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router"
 import { FolderGit2, Plus } from "lucide-react"
 import { useReducer } from "react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Input, Textarea } from "@/components/ui/input"
+import { Input, Textarea, Select } from "@/components/ui/input"
 import { api } from "@/lib/api"
 import { q } from "@/lib/queries"
 
@@ -17,11 +18,12 @@ interface FormState {
   readonly name: string
   readonly repoPath: string
   readonly brief: string
+  readonly harness: string
 }
 
 type FormAction = { type: "setField"; field: keyof FormState; value: string } | { type: "reset" }
 
-const EMPTY_FORM: FormState = { name: "", repoPath: "", brief: "" }
+const EMPTY_FORM: FormState = { name: "", repoPath: "", brief: "", harness: "" }
 
 const formReducer = (state: FormState, action: FormAction): FormState => {
   switch (action.type) {
@@ -33,13 +35,15 @@ const formReducer = (state: FormState, action: FormAction): FormState => {
 }
 
 function ProjectsHome() {
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const { data: projects = [], isLoading } = useQuery(q.projects())
   const [form, dispatch] = useReducer(formReducer, EMPTY_FORM)
 
   const create = useMutation({
     mutationFn: api.createProject,
-    onSuccess: () => {
+    onSuccess: (project) => {
+      void navigate({ to: "/projects/$projectId/map", params: { projectId: project.id } })
       dispatch({ type: "reset" })
       void qc.invalidateQueries({ queryKey: ["projects"] })
       toast.success("Project registered")
@@ -50,40 +54,67 @@ function ProjectsHome() {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!form.name.trim() || !form.repoPath.trim()) return
-    create.mutate({ name: form.name.trim(), repoPath: form.repoPath.trim(), brief: form.brief.trim() || undefined })
+    create.mutate({
+      name: form.name.trim(),
+      repoPath: form.repoPath.trim(),
+      initialContext: form.brief.trim() ? form.brief : undefined,
+      defaultHarness: (form.harness || undefined) as HarnessId | undefined
+    })
   }
 
   return (
-    <div className="space-y-8">
+    <div className="mx-auto max-w-5xl space-y-8">
       <section className="space-y-3 rounded-xl border border-border bg-bg p-5">
         <div>
           <h1 className="text-base font-semibold">Register a project</h1>
           <p className="text-xs text-fg-muted">Point AgentDesk at a local Git repository and drop your initial goal or context notes.</p>
         </div>
-        <form onSubmit={onSubmit} className="grid gap-3 md:grid-cols-2">
-          <Input
-            value={form.name}
-            onChange={(e) => dispatch({ type: "setField", field: "name", value: e.target.value })}
-            placeholder="Project / Feature name"
-          />
-          <Input
-            value={form.repoPath}
-            onChange={(e) => dispatch({ type: "setField", field: "repoPath", value: e.target.value })}
-            placeholder="/path/to/local/git/repo"
-          />
-          <Textarea
-            className="md:col-span-2"
-            rows={3}
-            value={form.brief}
-            onChange={(e) => dispatch({ type: "setField", field: "brief", value: e.target.value })}
-            placeholder="Initial context (goal, Jira keys, Confluence/Slack/GitHub links, notes)…"
-          />
-          <div className="flex justify-end md:col-span-2">
-            <Button type="submit" disabled={create.isPending} className="gap-1.5">
-              <Plus className="size-4" />
-              {create.isPending ? "Registering…" : "Register project"}
-            </Button>
-          </div>
+        <form onSubmit={onSubmit}>
+          <fieldset disabled={create.isPending} className="grid gap-3 md:grid-cols-2">
+            <Input
+              aria-label="Project name"
+              required
+              value={form.name}
+              onChange={(e) => dispatch({ type: "setField", field: "name", value: e.target.value })}
+              placeholder="Project / Feature name"
+            />
+            <Input
+              aria-label="Repository path"
+              required
+              value={form.repoPath}
+              onChange={(e) => dispatch({ type: "setField", field: "repoPath", value: e.target.value })}
+              placeholder="/path/to/local/git/repo"
+            />
+            <Textarea
+              className="md:col-span-2"
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit()
+              }}
+              aria-label="Initial context"
+              rows={4}
+              value={form.brief}
+              onChange={(e) => dispatch({ type: "setField", field: "brief", value: e.target.value })}
+              placeholder="Initial context (goal, Jira keys, Confluence/Slack/GitHub links, notes)…"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-2">
+              <label className="flex items-center gap-2 text-xs text-fg-muted">
+                Steward
+                <Select value={form.harness} onChange={(e) => dispatch({ type: "setField", field: "harness", value: e.target.value })}>
+                  <option value="">Daemon default</option>
+                  {["claude", "codex", "opencode", "antigravity", "mock"].map((h) => (
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <span className="text-xs text-fg-muted">Adding context starts a read-only model run.</span>
+              <Button type="submit" disabled={create.isPending} className="gap-1.5">
+                <Plus className="size-4" />
+                {create.isPending ? "Registering…" : "Register project"}
+              </Button>
+            </div>
+          </fieldset>
         </form>
       </section>
 
@@ -101,7 +132,7 @@ function ProjectsHome() {
             {projects.map((p) => (
               <Link
                 key={p.id}
-                to="/projects/$projectId"
+                to="/projects/$projectId/map"
                 params={{ projectId: p.id }}
                 className="flex flex-col gap-2 rounded-xl border border-border bg-bg p-4 transition-colors hover:border-accent/50"
               >

@@ -23,6 +23,7 @@ Always pass --json when parsing output.
 
 ## Commands
 
+  agentdesk intake "<context>"   save notes or links and request assembly
   agentdesk brief         current worktree context (generated, read only)
   agentdesk research [query]  search cited findings
   agentdesk timeline --limit 10
