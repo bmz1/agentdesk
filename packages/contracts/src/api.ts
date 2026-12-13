@@ -12,7 +12,7 @@ import {
   SourceKind,
   StewardJobKind
 } from "./ids"
-import { Citation, HarnessDefaults } from "./models"
+import { BriefOp, Citation, HarnessDefaults } from "./models"
 
 /** Request bodies validated at the HTTP boundary. */
 
@@ -104,9 +104,17 @@ export const CreateResearchBody = Schema.Struct({
   finding: Schema.NonEmptyString,
   citations: Schema.NonEmptyArray(Citation),
   sourceHarness: Schema.optional(Schema.NullOr(HarnessId)),
-  sourceSessionId: Schema.optional(Schema.NullOr(Schema.String))
+  sourceSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Current findings (ids or `r:` refs) this one replaces. They keep their history with an end date. */
+  supersedes: Schema.optional(Schema.Array(Schema.NonEmptyString))
 })
 export type CreateResearchBody = typeof CreateResearchBody.Type
+
+export const RetireResearchBody = Schema.Struct({ reason: Schema.NonEmptyString })
+export type RetireResearchBody = typeof RetireResearchBody.Type
+
+export const BriefOpsBody = Schema.Struct({ ops: Schema.NonEmptyArray(BriefOp) })
+export type BriefOpsBody = typeof BriefOpsBody.Type
 
 export const CreateSourceBody = Schema.Struct({
   kind: SourceKind,
@@ -160,6 +168,7 @@ export const ChangeNotice = Schema.Struct({
     "timeline",
     "steward",
     "context",
+    "brief",
     "settings",
     "limits"
   ]),

@@ -21,6 +21,10 @@ export interface DaemonConfigShape {
   readonly sandboxPrefix: ReadonlyArray<string> | undefined
   /** Retention window for ended observed sessions and completed steward runs. */
   readonly retentionDays: number
+  /** Run the Steward `consolidate` job after this many completed digests (0 disables). */
+  readonly consolidateAfterDigests: number
+  /** Run `consolidate` once a project with new digests has had no session activity for this long (0 disables). */
+  readonly consolidateIdleMinutes: number
   /** Built `@agentdesk/web` static bundle served at `/` when present. */
   readonly webDistDir: string | undefined
   readonly logFile: string | undefined
@@ -64,6 +68,8 @@ const EnvConfig = Config.all({
   persistent: Config.String("AGENTDESK_PERSISTENT").pipe(Config.withDefault("0")),
   sandbox: Config.String("AGENTDESK_SANDBOX_CMD").pipe(Config.option),
   retentionDays: Config.Int("AGENTDESK_RETENTION_DAYS").pipe(Config.withDefault(90)),
+  consolidateAfterDigests: Config.Int("AGENTDESK_CONSOLIDATE_AFTER_DIGESTS").pipe(Config.withDefault(10)),
+  consolidateIdleMinutes: Config.Int("AGENTDESK_CONSOLIDATE_IDLE_MINUTES").pipe(Config.withDefault(30)),
   webDistDir: Config.String("AGENTDESK_WEB_DIR").pipe(Config.option),
   otlpEndpoint: Config.String("OTEL_EXPORTER_OTLP_ENDPOINT").pipe(Config.option)
 })
@@ -131,6 +137,8 @@ export const loadConfig = Effect.fn("DaemonConfig.load")(function* (overrides: C
     persistent: overrides.persistent ?? env.persistent === "1",
     sandboxPrefix: "sandboxPrefix" in overrides ? overrides.sandboxPrefix : parseSandbox(Option.getOrUndefined(env.sandbox)),
     retentionDays: overrides.retentionDays ?? env.retentionDays,
+    consolidateAfterDigests: overrides.consolidateAfterDigests ?? env.consolidateAfterDigests,
+    consolidateIdleMinutes: overrides.consolidateIdleMinutes ?? env.consolidateIdleMinutes,
     webDistDir,
     logFile: "logFile" in overrides ? overrides.logFile : join(dataDir, "daemon.log"),
     otlpEndpoint: "otlpEndpoint" in overrides ? overrides.otlpEndpoint : Option.getOrUndefined(env.otlpEndpoint)

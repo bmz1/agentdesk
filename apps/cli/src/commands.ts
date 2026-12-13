@@ -1,12 +1,23 @@
 import { readFileSync } from "node:fs"
 import { basename } from "node:path"
 import { harnesses, hook, installHooks, repoRoot } from "./hooks"
-import type { ChangeNotice, ProjectIntake, Project, CompiledContext, ResearchItem, TimelineEvent, StewardRun } from "@agentdesk/contracts"
+import type {
+  ChangeNotice,
+  Citation,
+  ProjectIntake,
+  Project,
+  CompiledContext,
+  MemoryRecord,
+  ResearchItem,
+  TimelineEvent,
+  StewardRun
+} from "@agentdesk/contracts"
 import { Cause, Console, Effect, Option, Stream } from "effect"
 import { Argument, CliError, Command, Flag } from "effect/cli"
 import pkg from "../package.json" with { type: "json" }
 import { CliEnv, Connection, Daemon } from "./client"
 import { CliFailure, Exit, fail } from "./errors"
+import { serveMcp } from "./mcp"
 import { INSTRUCTIONS, installSkill, SKILL_FILE, skillStatus } from "./skill"
 
 const json = Flag.Boolean("json").pipe(Flag.withDescription("Machine-readable output"), Flag.withDefault(false))
@@ -171,38 +182,130 @@ const brief = Command.make("brief", {}, () =>
     yield* emit(ctx, () => [ctx.content.trimEnd()])
   })
 ).pipe(Command.withDescription("Show the current worktree brief"), Command.provide(Daemon.layer))
-const research = Command.make("research", { query: Argument.String("query").pipe(Argument.optional) }, ({ query }) =>
-  Effect.gen(function* () {
-    const { d, base } = yield* current
-    const rows = yield* d.get<ResearchItem[]>(base + "/research?q=" + encodeURIComponent(Option.getOrElse(query, () => "")))
-    yield* emit(rows, () =>
-      rows.map((r) => (r.stale ? "[stale] " : "") + r.finding + " (" + r.citations.map((c) => c.ref).join(", ") + ")")
-    )
-  })
+const citation = (c: Citation) => c.ref + (c.symbol ? " " + c.symbol : "")
+const research = Command.make(
+  "research",
+  {
+    query: Argument.String("query").pipe(Argument.optional),
+    history: Flag.Boolean("history").pipe(Flag.withDescription("Include superseded and retired findings"), Flag.withDefault(false))
+  },
+  ({ query, history }) =>
+    Effect.gen(function* () {
+      const { d, base } = yield* current
+      const q = encodeURIComponent(Option.getOrElse(query, () => ""))
+      const rows = yield* d.get<ResearchItem[]>(base + "/research?q=" + q + (history ? "&history=1" : ""))
+      yield* emit(rows, () =>
+        rows.map(
+          (r) =>
+            "[" +
+            r.ref +
+            "] " +
+            (r.invalidatedAt ? (r.supersededBy ? "[superseded] " : "[retired] ") : r.stale ? "[stale] " : "") +
+            r.finding +
+            " (" +
+            r.citations.map(citation).join(", ") +
+            ")"
+        )
+      )
+    })
 ).pipe(Command.withDescription("Search cited findings"), Command.provide(Daemon.layer))
-const timeline = Command.make("timeline", { limit: Flag.Int("limit").pipe(Flag.withDefault(20)) }, ({ limit }) =>
+const show = Command.make("show", { ref: Argument.String("ref") }, ({ ref }) =>
   Effect.gen(function* () {
     const { d, base } = yield* current
-    const rows = yield* d.get<TimelineEvent[]>(base + "/timeline?limit=" + limit)
-    yield* emit(rows, () => rows.map((e) => e.at + " " + e.actor + " · " + e.title + " " + e.detail))
+    const record = yield* d.get<MemoryRecord>(base + "/memory/" + encodeURIComponent(ref))
+    yield* emit(record, () => {
+      const events = record.timeline.slice(0, 8).map((e) => "  " + e.at.slice(0, 16) + " " + e.kind + " · " + e.title)
+      if (record.kind === "brief") {
+        const b = record.item
+        return [
+          "[" + b.ref + "] " + b.text,
+          "helpful " +
+            b.helpful +
+            " · harmful " +
+            b.harmful +
+            (b.removedAt ? " · removed " + b.removedAt + " (" + b.removedReason + ")" : ""),
+          ...(events.length ? ["History:", ...events] : [])
+        ]
+      }
+      if (record.kind === "node") {
+        const n = record.item
+        return [
+          n.kind + " · " + n.status + " · " + n.title,
+          ...(n.summary ? [n.summary] : []),
+          ...(n.outcomeReason ? ["Outcome: " + n.outcomeReason] : []),
+          ...(n.branch ? ["Branch: " + n.branch + (n.headCommit ? " @ " + n.headCommit.slice(0, 8) : "")] : []),
+          ...(record.research.length ? ["Research:", ...record.research.map((r) => "  [" + r.ref + "] " + r.finding)] : []),
+          ...(events.length ? ["Timeline:", ...events] : [])
+        ]
+      }
+      const r = record.item
+      return [
+        "[" + r.ref + "] " + r.title + (r.stale ? " [stale]" : ""),
+        r.finding,
+        "Citations:",
+        ...r.citations.map((c) => "  " + c.kind + " " + citation(c) + (c.excerpt ? " — " + c.excerpt : "")),
+        "Valid from " + r.validFrom + (r.invalidatedAt ? " until " + r.invalidatedAt + " (" + r.invalidationReason + ")" : ""),
+        ...(record.history.length > 1
+          ? [
+              "Versions:",
+              ...record.history.map(
+                (h) =>
+                  "  [" +
+                  h.ref +
+                  "] " +
+                  h.validFrom.slice(0, 10) +
+                  (h.invalidatedAt ? "–" + h.invalidatedAt.slice(0, 10) : "–now") +
+                  " " +
+                  h.finding
+              )
+            ]
+          : []),
+        ...(events.length ? ["Timeline:", ...events] : [])
+      ]
+    })
   })
+).pipe(Command.withDescription("Open one memory item by ref (r:…, b:… or n:…) with citations and history"), Command.provide(Daemon.layer))
+const timeline = Command.make(
+  "timeline",
+  {
+    limit: Flag.Int("limit").pipe(Flag.withDefault(20)),
+    all: Flag.Boolean("all").pipe(Flag.withDescription("Include events collapsed into summaries"), Flag.withDefault(false))
+  },
+  ({ limit, all }) =>
+    Effect.gen(function* () {
+      const { d, base } = yield* current
+      const rows = yield* d.get<TimelineEvent[]>(base + "/timeline?limit=" + limit + (all ? "&all=1" : ""))
+      yield* emit(rows, () => rows.map((e) => e.at + " " + e.actor + " · " + e.title + " " + e.detail))
+    })
 ).pipe(Command.withDescription("List recent project events"), Command.provide(Daemon.layer))
-const note = Command.make("note", { finding: Argument.String("finding"), cite: Flag.String("cite") }, ({ finding, cite }) =>
-  Effect.gen(function* () {
-    if (!finding.trim() || !cite.trim()) return yield* fail("Supply a finding and --cite reference", Exit.usage)
-    const { d, base } = yield* current
-    const kind = /^https?:\/\//.test(cite)
-      ? "url"
-      : /^[a-f0-9]{7,40}$/i.test(cite)
-        ? "commit"
-        : cite.startsWith("session:")
-          ? "session"
-          : cite.startsWith("source:")
-            ? "source"
-            : "file"
-    const row = yield* d.post<ResearchItem>(base + "/research", { finding, title: finding.slice(0, 90), citations: [{ kind, ref: cite }] })
-    yield* emit(row, () => ["Recorded " + row.id])
-  })
+const note = Command.make(
+  "note",
+  {
+    finding: Argument.String("finding"),
+    cite: Flag.String("cite"),
+    supersedes: Flag.String("supersedes").pipe(Flag.withDescription("Ref of a finding this one replaces (r:…)"), Flag.optional)
+  },
+  ({ finding, cite, supersedes }) =>
+    Effect.gen(function* () {
+      if (!finding.trim() || !cite.trim()) return yield* fail("Supply a finding and --cite reference", Exit.usage)
+      const { d, base } = yield* current
+      const kind = /^https?:\/\//.test(cite)
+        ? "url"
+        : /^[a-f0-9]{7,40}$/i.test(cite)
+          ? "commit"
+          : cite.startsWith("session:")
+            ? "session"
+            : cite.startsWith("source:")
+              ? "source"
+              : "file"
+      const row = yield* d.post<ResearchItem>(base + "/research", {
+        finding,
+        title: finding.slice(0, 90),
+        citations: [{ kind, ref: cite }],
+        supersedes: Option.isSome(supersedes) ? [supersedes.value] : undefined
+      })
+      yield* emit(row, () => ["Recorded " + row.ref])
+    })
 ).pipe(Command.withDescription("Save a cited finding"), Command.provide(Daemon.layer))
 const intake = Command.make("intake", { context: Argument.String("context").pipe(Argument.optional) }, ({ context }) =>
   Effect.gen(function* () {
@@ -224,8 +327,48 @@ const sync = Command.make("sync", {}, () =>
   })
 ).pipe(Command.withDescription("Digest new activity and reconcile with Git"), Command.provide(Daemon.layer))
 
+const consolidate = Command.make("consolidate", {}, () =>
+  Effect.gen(function* () {
+    const { d, base } = yield* current
+    const runs = yield* d.post<StewardRun[]>(base + "/steward?trigger=cli", { job: "consolidate" })
+    yield* emit(runs, () => runs.map((r) => r.job + " " + r.status + " · " + r.mutationsCount + " changes"))
+  })
+).pipe(Command.withDescription("Merge duplicate findings, re-check stale ones and summarize old events"), Command.provide(Daemon.layer))
+
+const mcp = Command.make("mcp", {}, () =>
+  Effect.gen(function* () {
+    const daemon = yield* Daemon
+    const env = yield* CliEnv
+    yield* serveMcp({
+      get: (path) =>
+        current.pipe(
+          Effect.provideService(Daemon, daemon),
+          Effect.provideService(CliEnv, env),
+          Effect.flatMap(({ base, cwd }) => daemon.get(base + (path === "/context" ? "/context?cwd=" + encodeURIComponent(cwd) : path)))
+        )
+    })
+  })
+).pipe(Command.withDescription("Serve search, timeline and item lookup as an MCP server on stdio"), Command.provide(Daemon.layer))
+
 export const app = root.pipe(
-  Command.withSubcommands([init, intake, hookCmd, brief, research, timeline, note, sync, status, projects, ui, events, skill])
+  Command.withSubcommands([
+    init,
+    intake,
+    hookCmd,
+    brief,
+    research,
+    show,
+    timeline,
+    note,
+    sync,
+    consolidate,
+    mcp,
+    status,
+    projects,
+    ui,
+    events,
+    skill
+  ])
 )
 
 /** Renders a failure (JSON on stdout under --json, else stderr) and returns its exit code. */

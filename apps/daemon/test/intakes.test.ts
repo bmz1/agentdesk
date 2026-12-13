@@ -6,7 +6,7 @@ import { makeRepo, startTestDaemon, waitFor } from "./helpers"
 
 it("pins scoped evidence, assembles asynchronously, and preserves completed work on subsequent intakes", async ({ onTestFinished }) => {
   const response = {
-    brief: "Retry payments once",
+    briefOps: [{ op: "add", text: "Retry payments once" }],
     upsertSources: [{ ref: "PAY-13", kind: "jira", title: "Payments", summary: "Retry once", rawSnapshot: "One retry" }],
     upsertNodes: [{ kind: "task", title: "Limit retries" }],
     upsertResearch: [{ title: "Retry policy", finding: "One retry only", citations: [{ kind: "source", ref: "PAY-13" }] }]
@@ -54,7 +54,7 @@ it("retains the input on validation failure, rolls back changes and permits retr
             ? mock.start(i)
             : makeMockAdapter({
                 stewardResponse: JSON.stringify({
-                  brief: "Bad",
+                  briefOps: [{ op: "add", text: "Bad" }],
                   upsertSources: [{ ref: "OTHER-1", kind: "jira", title: "Unknown", summary: "" }]
                 })
               }).start(i)
@@ -126,7 +126,7 @@ it("rolls back an intake that tries to block existing work", async ({ onTestFini
   const graph = await api.get(root + "/graph")
   expect(graph.unblockedTaskIds).toHaveLength(1)
   proposal = {
-    brief: "Rewritten",
+    briefOps: [{ op: "add", text: "Rewritten" }],
     upsertNodes: [{ id: "new:extra", kind: "task", title: "Extra work" }],
     addEdges: [{ relation: "blocks", fromNodeId: "new:extra", toNodeId: graph.unblockedTaskIds[0] }]
   }

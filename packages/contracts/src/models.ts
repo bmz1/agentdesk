@@ -59,7 +59,9 @@ export type Workspace = typeof Workspace.Type
 export const Citation = Schema.Struct({
   kind: CitationKind,
   ref: Schema.NonEmptyString,
-  excerpt: Schema.optional(Schema.String)
+  excerpt: Schema.optional(Schema.String),
+  /** Optional code symbol at the cited location (for example `parseConfig`), as a code indexer would name it. */
+  symbol: Schema.optional(Schema.String)
 })
 export type Citation = typeof Citation.Type
 
@@ -111,11 +113,40 @@ export const ResearchItem = Schema.Struct({
   citations: Schema.Array(Citation),
   sourceHarness: Schema.NullOr(HarnessId),
   sourceSessionId: NullableString,
+  /** Short reference (`r:1a2b3c`) shown in context.md and accepted by `agentdesk show`. */
+  ref: Schema.String,
+  /** True while a cited file region differs from when the finding was recorded or last verified. */
   stale: Schema.Boolean,
+  /** When the project started believing this finding. */
+  validFrom: Schema.String,
+  /** When the project stopped believing it. Null while it is current. */
+  invalidatedAt: NullableString,
+  /** The finding that replaced this one, if any. */
+  supersededBy: NullableString,
+  invalidationReason: NullableString,
+  /** Last time a Steward re-checked the finding against the cited code. */
+  verifiedAt: NullableString,
   createdAt: Schema.String,
   updatedAt: Schema.String
 })
 export type ResearchItem = typeof ResearchItem.Type
+
+/** One entry of the itemized Living Brief. The Steward edits single items instead of rewriting the brief. */
+export const BriefItem = Schema.Struct({
+  id: Schema.String,
+  ref: Schema.String,
+  projectId: Schema.String,
+  text: Schema.String,
+  sortOrder: Schema.Number,
+  /** How often a digest reported that the item helped or misled an agent. */
+  helpful: Schema.Number,
+  harmful: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  removedAt: NullableString,
+  removedReason: NullableString
+})
+export type BriefItem = typeof BriefItem.Type
 
 export const ProjectIntake = Schema.Struct({
   id: Schema.String,
@@ -174,6 +205,8 @@ export const TimelineEvent = Schema.Struct({
   title: Schema.String,
   detail: Schema.String,
   citations: Schema.Array(Citation),
+  /** Set when consolidation collapsed this event into the summary event with this id. */
+  summaryId: Schema.NullOr(Schema.Number),
   at: Schema.String
 })
 export type TimelineEvent = typeof TimelineEvent.Type
@@ -205,8 +238,18 @@ export const StewardRun = Schema.Struct({
 export type StewardRun = typeof StewardRun.Type
 
 /** Validated structured mutation output produced by the headless Steward agent. */
+export const BriefOp = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("add"), text: Schema.NonEmptyString }),
+  Schema.Struct({ op: Schema.Literal("update"), id: Schema.NonEmptyString, text: Schema.NonEmptyString }),
+  Schema.Struct({ op: Schema.Literal("remove"), id: Schema.NonEmptyString, reason: Schema.NonEmptyString }),
+  /** ACE-style feedback: the item helped or misled the agent in the digested session. */
+  Schema.Struct({ op: Schema.Literal("mark"), id: Schema.NonEmptyString, verdict: Schema.Literals(["helpful", "harmful"]) })
+])
+export type BriefOp = typeof BriefOp.Type
+
 export const StewardPatch = Schema.Struct({
-  brief: Schema.optional(Schema.String),
+  /** Itemized edits to the Living Brief. Items are addressed by id or short ref (`b:1a2b3c`). */
+  briefOps: Schema.optional(Schema.Array(BriefOp)),
   upsertSources: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -225,9 +268,19 @@ export const StewardPatch = Schema.Struct({
         nodeId: Schema.optional(NullableString),
         title: Schema.NonEmptyString,
         finding: Schema.NonEmptyString,
-        citations: Schema.NonEmptyArray(Citation)
+        citations: Schema.NonEmptyArray(Citation),
+        /** Current findings this one replaces. They stay in history with an end date. */
+        supersedes: Schema.optional(Schema.Array(Schema.NonEmptyString))
       })
     )
+  ),
+  /** Findings that no longer hold and have no replacement. */
+  retireResearch: Schema.optional(Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, reason: Schema.NonEmptyString }))),
+  /** Stale findings re-checked against the current code and still true. */
+  confirmResearch: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  /** Collapse a contiguous range of old timeline events into one summary event (consolidate only). */
+  summarizeTimeline: Schema.optional(
+    Schema.Array(Schema.Struct({ fromId: Schema.Number, toId: Schema.Number, title: Schema.NonEmptyString, detail: Schema.String }))
   ),
   upsertNodes: Schema.optional(
     Schema.Array(
@@ -360,3 +413,23 @@ export const HarnessSettings = Schema.Struct({
   })
 })
 export type HarnessSettings = typeof HarnessSettings.Type
+
+/** `GET /projects/:id/memory/:ref`: one memory item with its citations, history and related events. */
+export const MemoryRecord = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("research"),
+    item: ResearchItem,
+    /** Every version of the finding, oldest first, including `item`. */
+    history: Schema.Array(ResearchItem),
+    timeline: Schema.Array(TimelineEvent)
+  }),
+  Schema.Struct({ kind: Schema.Literal("brief"), item: BriefItem, timeline: Schema.Array(TimelineEvent) }),
+  Schema.Struct({
+    kind: Schema.Literal("node"),
+    item: ProjectNode,
+    edges: Schema.Array(NodeEdge),
+    research: Schema.Array(ResearchItem),
+    timeline: Schema.Array(TimelineEvent)
+  })
+])
+export type MemoryRecord = typeof MemoryRecord.Type

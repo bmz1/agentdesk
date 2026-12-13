@@ -203,5 +203,41 @@ CREATE TABLE settings (
 `
   },
   { id: 2, name: "research_file_stamps", sql: "ALTER TABLE research_items ADD COLUMN file_stamps TEXT;" },
-  { id: 3, name: "steward_test_status", sql: "ALTER TABLE steward_runs ADD COLUMN test_status TEXT;" }
+  { id: 3, name: "steward_test_status", sql: "ALTER TABLE steward_runs ADD COLUMN test_status TEXT;" },
+  {
+    id: 4,
+    name: "itemized_memory",
+    sql: /* sql */ `
+CREATE TABLE brief_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  helpful INTEGER NOT NULL DEFAULT 0,
+  harmful INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  removed_at TEXT,
+  removed_reason TEXT
+);
+CREATE INDEX brief_items_project_idx ON brief_items(project_id, removed_at, sort_order);
+INSERT INTO brief_items (id, project_id, text, created_at, updated_at)
+SELECT lower(substr(h, 1, 8) || '-' || substr(h, 9, 4) || '-' || substr(h, 13, 4) || '-' || substr(h, 17, 4) || '-' || substr(h, 21)),
+  id, brief, updated_at, updated_at
+FROM (SELECT hex(randomblob(16)) AS h, id, brief, updated_at FROM projects WHERE trim(brief) != '');
+
+ALTER TABLE research_items ADD COLUMN valid_from TEXT;
+UPDATE research_items SET valid_from = created_at;
+ALTER TABLE research_items ADD COLUMN invalidated_at TEXT;
+ALTER TABLE research_items ADD COLUMN superseded_by TEXT;
+ALTER TABLE research_items ADD COLUMN invalidation_reason TEXT;
+ALTER TABLE research_items ADD COLUMN verified_at TEXT;
+ALTER TABLE research_items ADD COLUMN citation_hashes TEXT;
+ALTER TABLE research_items DROP COLUMN file_stamps;
+CREATE INDEX research_current_idx ON research_items(project_id, invalidated_at);
+CREATE INDEX research_superseded_idx ON research_items(superseded_by);
+
+ALTER TABLE timeline_events ADD COLUMN summary_id INTEGER;
+`
+  }
 ]

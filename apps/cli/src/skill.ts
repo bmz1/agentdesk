@@ -21,14 +21,26 @@ cited research vault, POC variants, dead ends, timeline, and remaining tasks) an
 
 Always pass --json when parsing output.
 
+## Recall in stages
+
+context.md is a short index. Items carry short refs: [b:…] brief item, [r:…] finding,
+[n:…] task, decision or dead end. Search, check the timeline, then open one item:
+
+  agentdesk research [query] [--history]   search findings (stale, superseded marked)
+  agentdesk timeline --limit 10 [--all]    recent events, newest first
+  agentdesk show <ref>                     one item with citations and every version
+
+Before trying an approach, check "Tried & Rejected". If a finding is marked stale, read
+its citations before relying on it.
+
 ## Commands
 
   agentdesk intake "<context>"   save notes or links and request assembly
   agentdesk brief         current worktree context (generated, read only)
-  agentdesk research [query]  search cited findings
-  agentdesk timeline --limit 10
-  agentdesk note "<finding>" --cite <file:line>
+  agentdesk note "<finding>" --cite <file:line> [--supersedes r:…]
   agentdesk sync           digest and reconcile on explicit request
+  agentdesk consolidate   merge duplicates, re-check stale findings, summarize old events
+  agentdesk mcp           serve search, timeline and show as an MCP server on stdio
   agentdesk status        daemon info
   agentdesk projects      registered projects (id, key, repo path)
   agentdesk ui            print the local Companion Lens URL
