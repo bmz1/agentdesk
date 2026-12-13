@@ -38,6 +38,9 @@ its citations before relying on it.
   agentdesk intake "<context>"   save notes or links and request assembly
   agentdesk brief         current worktree context (generated, read only)
   agentdesk note "<finding>" --cite <file:line> [--supersedes r:…]
+  agentdesk pin <ref> | --note "<text>"   pin a Jira key, link or note
+  agentdesk source [ref] [--ack]          list sources, show one, acknowledge drift
+  agentdesk refresh [ref...]   re-read pinned sources and flag drift
   agentdesk sync           digest and reconcile on explicit request
   agentdesk consolidate   merge duplicates, re-check stale findings, summarize old events
   agentdesk mcp           serve search, timeline and show as an MCP server on stdio

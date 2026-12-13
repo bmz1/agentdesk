@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { NodeServices } from "@effect/platform-node"
 import { Console, Effect, Layer } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
-import { makeRepo, startTestDaemon } from "../../daemon/test/helpers"
+import { makeMockAdapter, makeRepo, startTestDaemon } from "../../daemon/test/helpers"
 import { CliEnv, sseParser } from "../src/client"
 import { program, resolveOne } from "../src/commands"
 import { handleMcp } from "../src/mcp"
@@ -249,4 +249,29 @@ it("answers MCP tool calls through the daemon", async () => {
   expect(calls).toEqual(["/research?q=kafka%20queue&history=1", "/context", "/memory/r%3Aabc123"])
   expect((await run("tools/call", { name: "nope" })).error.code).toBe(-32602)
   expect((await run("resources/list")).error.code).toBe(-32601)
+})
+
+it("pins sources, shows them and refreshes them for drift", async () => {
+  const { daemon, api } = await startTestDaemon({
+    adapters: [
+      makeMockAdapter({
+        stewardResponse: JSON.stringify({
+          upsertSources: [{ kind: "jira", ref: "PAY-13", title: "Retries", summary: "Retry once", rawSnapshot: "Retry once" }]
+        })
+      })
+    ]
+  })
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "mock" })
+  const exec = cli(daemonEnv(daemon.url), cwd)
+  expect((await exec("pin", "PAY-13", "--json")).json()).toMatchObject({ kind: "jira", ref: "PAY-13" })
+  expect((await exec("pin", "https://acme.slack.com/archives/C1/p2", "--json")).json().kind).toBe("slack")
+  expect((await exec("pin", "--note", "Finance caps retries", "--json")).json().kind).toBe("note")
+  expect((await exec("pin")).code).toBe(Exit.usage)
+  expect((await exec("source")).stdout).toContain("PAY-13 (reference only)")
+  const refreshed = (await exec("refresh", "PAY-13", "--json")).json()
+  expect(refreshed.runs[0]).toMatchObject({ job: "refresh_sources", status: "completed" })
+  expect((await exec("source", "PAY-13")).stdout).toContain("Retry once")
+  expect((await exec("source", "nope")).code).toBe(Exit.target)
 })

@@ -1,6 +1,6 @@
 import { Projects } from "./projects"
 import type { CreateProjectBody, CreateIntakeBody, ProjectIntake } from "@agentdesk/contracts"
-import { projectIntakes as intakes, pinnedSources } from "@agentdesk/db"
+import { projectIntakes as intakes } from "@agentdesk/db"
 import { and, desc, eq } from "drizzle-orm"
 import { Context, Effect, Layer } from "effect"
 import { BadRequest, NotFound } from "../errors"
@@ -62,17 +62,7 @@ const make = Effect.gen(function* () {
     register,
     create,
     assemble,
-    list: (id: string) =>
-      run(id, (db) => db.select().from(intakes).where(eq(intakes.projectId, id)).orderBy(desc(intakes.createdAt)).all()),
-    sources: (id: string) =>
-      run(id, (db) =>
-        db
-          .select()
-          .from(pinnedSources)
-          .where(eq(pinnedSources.projectId, id))
-          .orderBy(desc(pinnedSources.createdAt), pinnedSources.ref)
-          .all()
-      )
+    list: (id: string) => run(id, (db) => db.select().from(intakes).where(eq(intakes.projectId, id)).orderBy(desc(intakes.createdAt)).all())
   }
 })
 export class Intakes extends Context.Service<Intakes, Effect.Success<typeof make>>()("agentdesk/Intakes") {

@@ -57,7 +57,9 @@ export const TimelineEventKind = Schema.Literals([
   "research_superseded",
   "research_retired",
   "memory_consolidated",
-  "timeline_summarized"
+  "timeline_summarized",
+  "source_pinned",
+  "drift_acknowledged"
 ])
 export type TimelineEventKind = typeof TimelineEventKind.Type
 

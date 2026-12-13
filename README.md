@@ -55,7 +55,7 @@ To try it without provider calls, register the project in the companion and pick
  AgentDesk daemon (127.0.0.1:4317, SQLite)
    ├─ deterministic layer: Git and worktree state, transcript deltas, context compiler (no tokens)
    └─ Steward: a read-only headless run of your own harness, using your own MCPs
-        jobs: assemble · digest · reconcile · consolidate
+        jobs: assemble · digest · reconcile · consolidate · refresh_sources
    │ HTTP + SSE
    ▼
  Companion lens in your browser: mind map, timeline, research vault, context preview
@@ -65,6 +65,7 @@ To try it without provider calls, register the project in the companion and pick
 - **Intake.** Paste goals, ticket keys, links and notes into the companion's context bar or `agentdesk intake`. The Steward `assemble` job reads the references through the MCP servers your harness already has, pins them as sources, and seeds the brief, tasks and cited findings.
 - **Digest.** On `PreCompact`, `SessionEnd` or `agentdesk sync`, the Steward reads only the new part of the transcript and records findings, decisions and dead ends. Trivial turns are skipped, and digests default to a small model.
 - **Reconcile.** `agentdesk sync` also checks remaining tasks against Git and the project's test command.
+- **Refresh and drift.** `agentdesk refresh` (or **Refresh** on the research page) re-reads pinned tickets, docs, threads and PRs through your harness's MCPs. Nothing polls in the background. When a source changed in a way that affects the work, AgentDesk records a `source_drifted` event, shows a drift alert in the companion and in context.md, and the Steward may update tasks and requirements. Acknowledge the alert once you have adjusted.
 - **context.md** is regenerated per worktree, at most 3,200 characters: the brief, the worktree's focus, what landed and what is in flight, current findings, dead ends, unblocked tasks and pinned sources.
 
 The Steward runs in plan or read-only mode and returns a validated JSON patch. A rejected reference rolls the whole patch back.
@@ -91,6 +92,10 @@ agentdesk research "<query>" [--history]
 agentdesk timeline --limit 10 [--all]
 agentdesk show <r:…|b:…|n:…>
 agentdesk note "<finding>" --cite src/a.ts:12 [--supersedes r:…]
+agentdesk pin PAY-13 | <url> [--kind jira|confluence|slack|github|linear|url]
+agentdesk pin --note "<pasted text>"
+agentdesk source [ref] [--ack]             # list sources, show one, acknowledge drift
+agentdesk refresh [ref...]                  # re-read pinned sources and flag drift
 agentdesk sync                              # digest new activity, then reconcile
 agentdesk consolidate
 agentdesk mcp                               # stdio MCP server: search, timeline, get, brief

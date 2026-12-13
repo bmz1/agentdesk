@@ -87,3 +87,4 @@ export const waitFor = async <T>(f: () => Promise<T | undefined>, timeoutMs = 10
   }
   throw new Error("waitFor timed out")
 }
+export { makeMockAdapter }

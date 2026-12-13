@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
-import { ArrowUp, ChevronRight, GitBranch, History, Library, Network, Plus, LoaderCircle } from "lucide-react"
+import { ArrowUp, ChevronRight, GitBranch, History, Library, Network, Plus, LoaderCircle, TriangleAlert } from "lucide-react"
 import { useReducer } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -81,6 +81,37 @@ function Intake({ id, harness }: { id: string; harness: string }) {
   )
 }
 
+function DriftAlerts({ id }: { id: string }) {
+  const qc = useQueryClient()
+  const { data: sources = [] } = useQuery(q.sources(id))
+  const ack = useMutation({
+    mutationFn: (source: string) => api.acknowledgeDrift(id, source),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["projects", id] }),
+    onError: (e) => toast.error(e.message)
+  })
+  const drifted = sources.filter((s) => s.driftDetected)
+  if (!drifted.length) return null
+  return (
+    <section role="alert" aria-label="Drift alerts" className="space-y-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-[13px]">
+      {drifted.map((s) => (
+        <div key={s.id} className="flex items-start gap-3">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1 wrap-anywhere">
+            <p className="font-medium">
+              {s.title} changed since work started
+              {s.title !== s.ref && <span className="ml-1 font-mono text-xs text-fg-muted">{s.ref}</span>}
+            </p>
+            <p className="text-fg-muted">{s.driftSummary}</p>
+          </div>
+          <Button variant="outline" className="h-7" disabled={ack.isPending} onClick={() => ack.mutate(s.id)}>
+            Acknowledge
+          </Button>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 function ProjectDetail() {
   const { projectId } = Route.useParams()
   const { data: p, isLoading, error } = useQuery(q.project(projectId))
@@ -101,6 +132,7 @@ function ProjectDetail() {
         </span>
       </div>
       <Intake id={p.id} harness={p.stewardHarness ?? p.defaultHarness} />
+      <DriftAlerts id={p.id} />
       <nav className="flex gap-5 border-b text-[13px] font-medium text-fg-muted" aria-label="Project views">
         {(
           [
