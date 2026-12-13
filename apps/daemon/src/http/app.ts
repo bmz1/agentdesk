@@ -29,7 +29,6 @@ import { DaemonConfig, type DaemonConfigShape } from "../config"
 import type { AppRuntime } from "../runtime"
 import { Observer } from "../services/observer"
 import { Steward } from "../services/steward"
-import { Beads } from "../services/beads"
 import { Graph } from "../services/graph"
 import { Timeline } from "../services/timeline"
 import { Research } from "../services/research"
@@ -277,13 +276,6 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
   app.post("/projects/:id/nodes/:nodeId/launch", (c) =>
     respond(c, body(c, LaunchNodeBody).pipe(Effect.flatMap((b) => Variants.use((v) => v.launch(id(c), nodeRef(c), b.harness)))))
   )
-  app.get("/projects/:id/beads", (c) =>
-    respond(
-      c,
-      Beads.use((b) => b.status(id(c)))
-    )
-  )
-  app.post("/projects/:id/beads/sync", (c) => respond(c, Beads.use((b) => b.sync(id(c))).pipe(refresh(id(c)))))
   app.get("/projects/:id/comparisons", (c) =>
     respond(
       c,

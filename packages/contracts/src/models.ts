@@ -1,6 +1,5 @@
 import { Schema } from "effect"
 import {
-  BeadsMode,
   CitationKind,
   EdgeRelation,
   GitProvider,
@@ -31,7 +30,6 @@ export const Project = Schema.Struct({
   defaultHarness: HarnessId,
   stewardHarness: Schema.NullOr(HarnessId),
   stewardModel: NullableString,
-  beadsMode: BeadsMode,
   testCommand: NullableString,
   /** Shell script run once in every new worktree (install dependencies, copy .env, …). */
   setupCommand: NullableString,
@@ -468,26 +466,6 @@ export const LaunchPlan = Schema.Struct({
   setup: Schema.optional(Schema.Struct({ ok: Schema.Boolean, output: Schema.String }))
 })
 export type LaunchPlan = typeof LaunchPlan.Type
-
-/** Whether the optional Beads task tracker is wired to a project, and why not when it is off. */
-export const BeadsStatus = Schema.Struct({
-  mode: BeadsMode,
-  available: Schema.Boolean,
-  binary: NullableString,
-  reason: NullableString
-})
-export type BeadsStatus = typeof BeadsStatus.Type
-
-/** Counts from one Beads exchange: what AgentDesk pushed to Beads and what it pulled back. */
-export const BeadsSyncResult = Schema.Struct({
-  status: BeadsStatus,
-  created: Schema.Number,
-  updated: Schema.Number,
-  removed: Schema.Number,
-  edges: Schema.Number,
-  pushed: Schema.Number
-})
-export type BeadsSyncResult = typeof BeadsSyncResult.Type
 
 /** `GET /projects/:id/memory/:ref`: one memory item with its citations, history and related events. */
 export const MemoryRecord = Schema.Union([

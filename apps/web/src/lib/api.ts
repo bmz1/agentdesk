@@ -1,6 +1,4 @@
 import type {
-  BeadsStatus,
-  BeadsSyncResult,
   Comparison,
   LaunchPlan,
   ProjectNode,
@@ -96,8 +94,6 @@ export const api = {
   compare: (id: string, compareNodeIds: string[]) =>
     request<StewardRun[]>("POST", "/projects/" + id + "/steward", { job: "compare", compareNodeIds }),
   comparisons: (id: string) => request<Comparison[]>("GET", "/projects/" + id + "/comparisons"),
-  beads: (id: string) => request<BeadsStatus>("GET", "/projects/" + id + "/beads"),
-  syncBeads: (id: string) => request<BeadsSyncResult>("POST", "/projects/" + id + "/beads/sync"),
   refreshSources: (id: string) => request<StewardRun[]>("POST", "/projects/" + id + "/steward", { job: "refresh_sources" }),
   acknowledgeDrift: (id: string, source: string) => request<PinnedSource>("POST", "/projects/" + id + "/sources/" + source + "/ack"),
   status: (id: string, node: string, status: NodeStatus) => request<unknown>("PATCH", "/projects/" + id + "/nodes/" + node, { status }),

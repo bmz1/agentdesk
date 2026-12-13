@@ -32,7 +32,6 @@ export const projects = sqliteTable("projects", {
   defaultHarness: text("default_harness").notNull(),
   stewardHarness: text("steward_harness"),
   stewardModel: text("steward_model"),
-  beadsMode: text("beads_mode").notNull().default("auto"),
   testCommand: text("test_command"),
   setupCommand: text("setup_command"),
   /** Living project goal assembled from intakes and ongoing work. */

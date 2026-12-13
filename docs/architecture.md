@@ -11,8 +11,6 @@ browser companion (apps/web) ───── HTTP + SSE /events ─────�
                                                                 ▼
                          daemon (127.0.0.1, one per data dir)
               SQLite (WAL) · Steward runs · worktrees · context.md
-                                                                │
-                           optional: bd / br (Beads) ◀──────────┘
 ```
 
 - **Daemon** (`apps/daemon`) owns all state: SQLite, Git worktrees, the Steward's headless harness runs and the compiled `.agentdesk/context.md` files. It listens on `127.0.0.1` only, writes `~/.agentdesk/daemon.json` (URL, token, pid) for discovery, and takes `daemon.lock` so only one daemon runs per data directory. It also serves the built companion from `apps/web/dist`.
@@ -30,13 +28,13 @@ DaemonConfig · NodeServices (ChildProcessSpawner) · Observability
  └─ Database (better-sqlite3, WAL, migrations) · Notices (PubSub)
      └─ HarnessSettings · Limits
          └─ Graph · Research · Memory · Sources · Timeline · Projects · Workspaces · Harnesses · Maintenance
-             └─ ContextCompiler · Beads
+             └─ ContextCompiler
                  └─ Steward · Variants
                      └─ Observer · Intakes
 ```
 
 - **One transaction per write.** `projectStore` runs a synchronous better-sqlite3 transaction and then publishes change notices by topic. The Steward applies a whole patch in one transaction, so one bad reference rolls back all of it.
-- **Processes.** Harness runs and short commands (`git`, test commands, `bd`) go through `effect/process`. That gives detached process groups and SIGTERM, then SIGKILL, when a scope closes. Services capture the spawner in their layer, which keeps it out of their interfaces.
+- **Processes.** Harness runs and short commands (`git`, test commands) go through `effect/process`. That gives detached process groups and SIGTERM, then SIGKILL, when a scope closes. Services capture the spawner in their layer, which keeps it out of their interfaces.
 - **Serialization.** Steward runs are serialized per project by a `Semaphore`. Background loops, such as idle consolidation and transcript polling, are `forkScoped` and stop with the runtime.
 - **Observability.** `Effect.fn("Service.method")` spans are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Logs go to a redacted JSON-lines file.
 
@@ -86,26 +84,6 @@ The memory model is described in [memory.md](memory.md). In short:
 ## Variants
 
 `Variants.fork` creates a `variant` node beside its source, adds a `forked_from` edge, and allocates a Git worktree from the source's base commit. `launch` runs the project setup script once, then starts the native harness in that worktree with `AGENTDESK_PROJECT` and `AGENTDESK_NODE` set, so the session's hooks attribute back to the variant. `compare` builds `VariantFacts` from Git (changed files, overlap, the latest test status), and the Steward turns them into a criteria table. `decide` records merge, park or dead end, and park and dead end require a reason.
-
-## Optional Beads integration
-
-`services/beads.ts` is the only code that knows about [Beads](https://github.com/steveyegge/beads). It is on when all three of these hold:
-
-- the project's `beads_mode` is not `off`
-- `<repo>/.beads/` exists
-- `bd` (or the Rust port `br`) is on `PATH`
-
-`beads_mode: enabled` turns a missing tool into an error. The default, `auto`, skips silently.
-
-- **Beads owns tasks.** `bd list --all --json` and `bd ready --json` are mirrored into `project_nodes` as nodes with `external_ref = 'beads:<id>'`. Epics become goals, decisions become decisions and everything else becomes a task. Statuses map like this: closed becomes done, in progress becomes active, deferred becomes parked, ready becomes ready, and anything else is open. Blocking dependencies become `depends_on` edges, and parent-child links become `parent` edges.
-- **AgentDesk owns everything else.** Research, sources, drift, comparisons, sessions, timeline and brief stay in SQLite, and nothing is written into `.beads/`. A sync touches only `beads:` nodes and edges whose two ends are both `beads:` nodes. An issue that disappears from Beads parks its node instead of deleting it, so citations and research attached to the node survive.
-- **Write-back.** `reconcile` and `decompose` pull from Beads before they plan. After the patch commits, the task nodes and edges the run wrote go back to Beads:
-  - `bd create` for new tasks, with `--parent` when the parent is mirrored
-  - `bd close --reason` for tasks marked done, merged or dead end
-  - `bd dep add` for new dependencies between mirrored tasks
-
-  Then the daemon pulls again, so agents that run `bd ready` in a terminal see the change at once. A Beads failure is logged and never fails the Steward run.
-- **Surfaces.** The API has `GET /projects/:id/beads` and `POST /projects/:id/beads/sync`. `agentdesk sync` reports the Beads exchange, and the map has a Sync Beads button when Beads is available.
 
 ## Data model
 

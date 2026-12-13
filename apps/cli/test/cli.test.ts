@@ -172,7 +172,7 @@ it("merges project hooks idempotently and supports cross-harness recall", async 
   expect((await exec("brief")).stdout).toContain("Cap retries")
   expect((await exec("timeline", "--limit", "1", "--json")).json()[0].kind).toBe("research_captured")
   await api.patch("/projects/" + project.id, { stewardHarness: "mock" })
-  expect((await exec("sync", "--json")).json().runs[0].job).toBe("reconcile")
+  expect((await exec("sync", "--json")).json()[0].job).toBe("reconcile")
 })
 it("does not block when offline or recursively ingest Steward hooks", async () => {
   const env = daemonEnv("http://127.0.0.1:9")
@@ -194,7 +194,7 @@ it("uses Antigravity conversation metadata and explicit sync for planner turns",
   const result = await exec("hook", "antigravity", "SessionStart")
   expect(result.json().injectSteps[0].systemMessage.systemMessage).toContain(".agentdesk/context.md")
   expect((await api.get(root + "/sessions"))[0]).toMatchObject({ externalSessionId: "ag1", transcriptPath, lastDigestCursor: 0 })
-  expect((await exec("sync", "--json")).json().runs.map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
+  expect((await exec("sync", "--json")).json().map((r: { job: string }) => r.job)).toEqual(["digest", "reconcile"])
 })
 
 it("accepts intake arguments and piped notes verbatim", async () => {

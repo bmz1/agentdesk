@@ -20,7 +20,6 @@ import { ChildProcessSpawner } from "effect/process"
 import { DaemonConfig } from "../config"
 import { BadRequest } from "../errors"
 import { newId } from "../util"
-import { Beads, touchedSince } from "./beads"
 import { ContextCompiler } from "./context-compiler"
 import { saveNode, graph, addEdge } from "./graph"
 import { HarnessSettings } from "./harness-settings"
@@ -125,7 +124,6 @@ const make = Effect.gen(function* () {
   const defaults = yield* HarnessSettings
   const projectService = yield* Projects
   const compiler = yield* ContextCompiler
-  const beads = yield* Beads
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const locks = new Map<string, Semaphore.Semaphore>()
   const execute = Effect.fn(
@@ -153,10 +151,7 @@ const make = Effect.gen(function* () {
         },
         ["steward", "intakes"]
       )
-      // Beads owns task state: read it before planning, and hand task changes back after.
-      const tracksTasks = body.job === "reconcile" || body.job === "decompose"
       const perform = Effect.gen(function* () {
-        if (tracksTasks) yield* beads.sync(projectId).pipe(Effect.catch((e) => Effect.logWarning("Beads sync failed", e)))
         const refreshing =
           body.job === "refresh_sources" ? yield* run(projectId, (db) => refreshable(db, projectId, body.sourceRefs)) : undefined
         if (refreshing && !refreshing.length) return yield* new BadRequest({ message: "No pinned references to refresh" })
@@ -357,15 +352,12 @@ const make = Effect.gen(function* () {
                 title: body.job + " completed",
                 detail: mutationsCount + " changes"
               })
-            return {
-              row: db.update(runs).set({ status: "completed", mutationsCount, finishedAt, usage }).where(eq(runs.id, id)).returning().get(),
-              touched: tracksTasks ? touchedSince(db, projectId, finishedAt) : undefined
-            }
+            return db.update(runs).set({ status: "completed", mutationsCount, finishedAt, usage }).where(eq(runs.id, id)).returning().get()
           },
           ["graph", "research", "projects", "brief", "timeline", "steward", "sessions", "sources", "intakes", "comparisons"]
         )
       })
-      const { row: result, touched } = yield* perform.pipe(
+      const result = yield* perform.pipe(
         Effect.onExit((exit) =>
           exit._tag === "Failure"
             ? run(
@@ -385,7 +377,6 @@ const make = Effect.gen(function* () {
             : Effect.void
         )
       )
-      if (touched) yield* beads.push(projectId, touched).pipe(Effect.catch((e) => Effect.logWarning("Beads push failed", e)))
       yield* compiler.refresh(projectId)
       return result
     },

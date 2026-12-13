@@ -1,17 +1,6 @@
 import { Schema } from "effect"
 import { RateLimitWindow } from "./agent-events"
-import {
-  BeadsMode,
-  EdgeRelation,
-  GitProvider,
-  HarnessId,
-  HookEventKind,
-  NodeKind,
-  NodeStatus,
-  ProjectStatus,
-  SourceKind,
-  StewardJobKind
-} from "./ids"
+import { EdgeRelation, GitProvider, HarnessId, HookEventKind, NodeKind, NodeStatus, ProjectStatus, SourceKind, StewardJobKind } from "./ids"
 import { BriefOp, Citation, HarnessDefaults } from "./models"
 
 /** Request bodies validated at the HTTP boundary. */
@@ -26,7 +15,6 @@ export const CreateProjectBody = Schema.Struct({
   defaultHarness: Schema.optional(HarnessId),
   stewardHarness: Schema.optional(Schema.NullOr(HarnessId)),
   stewardModel: Schema.optional(Schema.NullOr(Schema.String)),
-  beadsMode: Schema.optional(BeadsMode),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
   brief: Schema.optional(Schema.String)
@@ -41,7 +29,6 @@ export const UpdateProjectBody = Schema.Struct({
   defaultHarness: Schema.optional(HarnessId),
   stewardHarness: Schema.optional(Schema.NullOr(HarnessId)),
   stewardModel: Schema.optional(Schema.NullOr(Schema.String)),
-  beadsMode: Schema.optional(BeadsMode),
   testCommand: Schema.optional(Schema.NullOr(Schema.String)),
   setupCommand: Schema.optional(Schema.NullOr(Schema.String)),
   brief: Schema.optional(Schema.String),

@@ -22,9 +22,10 @@ describe("harness defaults", () => {
     expect(value.harnesses.codex.permissionMode).toBe("plan")
 
     const p = await first.api.post("/projects", { name: "Defaults", repoPath: makeRepo() })
-    expect(p).toMatchObject({ defaultHarness: "mock", stewardHarness: null, beadsMode: "auto" })
-    const updated = await first.api.patch(`/projects/${p.id}`, { stewardHarness: "codex", stewardModel: "gpt-5-mini", beadsMode: "off" })
-    expect(updated).toMatchObject({ stewardHarness: "codex", stewardModel: "gpt-5-mini", beadsMode: "off" })
+    expect(p).toMatchObject({ defaultHarness: "mock", stewardHarness: null })
+    const updated = await first.api.patch(`/projects/${p.id}`, { stewardHarness: "codex", stewardModel: "gpt-5-mini" })
+    expect(updated).toMatchObject({ stewardHarness: "codex", stewardModel: "gpt-5-mini" })
+    expect(updated).not.toHaveProperty("beadsMode")
 
     await first.daemon.stop()
     cleanups.pop()

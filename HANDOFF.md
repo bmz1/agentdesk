@@ -8,11 +8,10 @@
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
-### Phase 5: optional Beads adapter and docs
+### Phase 5: docs, Beads removed
 
-- `services/beads.ts` mirrors `bd list --all --json` and `bd ready --json` into `beads:<id>` nodes and their `depends_on`/`parent` edges. It is on when `beads_mode` is not `off`, `.beads/` exists and `bd` or `br` is on PATH. Only mirrored nodes and edges between them are touched; a vanished issue parks its node.
-- `reconcile` and `decompose` pull first. After the patch commits, the run's new tasks, finished tasks and new dependencies go back through `bd create`/`bd close`/`bd dep add`, then the daemon pulls again. Beads failures are logged and never fail the run.
-- `GET /projects/:id/beads`, `POST /projects/:id/beads/sync`, `agentdesk sync` (JSON output is now `{ runs, beads }`) and a Sync Beads button on the map. `docs/architecture.md` is rewritten for the companion. No migration.
+- `docs/architecture.md` is rewritten for the companion.
+- The optional Beads (`bd`/`br`) sync shipped in #17 and was then removed at the owner's request. Migration 6 (`drop_beads`) drops `projects.beads_mode`, deletes `tasks_synced` timeline events and clears `beads:` external refs while keeping the nodes. `agentdesk sync --json` prints the run list again. Restart the daemon to apply it.
 
 ### Phase 4: variants, launch, compare, decompose
 
@@ -75,7 +74,7 @@ AgentDesk is being rewritten as a **local-first extension to Claude Code, Codex,
 4. **Minimize token usage:** Git/worktree/session/context updates run deterministically with zero tokens. Automatic Steward `digest` triggers only on **`PreCompact`**, **`SessionEnd`**, and explicit **`agentdesk sync`** (skipping trivial deltas; fast/cheap model default; `Stop` and periodic source refresh are opt-in).
 5. **Project-local hooks:** `agentdesk init` installs hooks and skills strictly inside the repo (`.claude/settings.local.json`, `.claude/skills/agentdesk/SKILL.md`, `.codex/hooks.json`, `.opencode/plugins/agentdesk.ts`, all git-excluded via `.git/info/exclude`) without modifying `~/`.
 6. **Terminal-agnostic:** `.agentdesk/context.md` (read-only, generated, ≤ 3,200 chars, git-excluded) + `agentdesk` CLI works in Rex, tmux, Ghostty, or any shell.
-7. **Beads (`bd` / `br`) is strictly optional:** Planned as a Phase 5 task-graph adapter auto-detected when `.beads/` exists; AgentDesk SQLite remains the core brain.
+7. **No external task tracker:** AgentDesk SQLite is the only store for tasks. The Beads adapter was removed after Phase 5.
 
 ---
 
@@ -89,7 +88,7 @@ AgentDesk is being rewritten as a **local-first extension to Claude Code, Codex,
   - Updated `packages/db/test/migrations.test.ts` verifying WAL, foreign keys, FTS5 sync triggers, and project cascade deletes.
 - **Daemon (`apps/daemon/src/`):**
   - Kept Effect v4 runtime (`runtime.ts`, `server.ts`, `config.ts`, `http/respond.ts`, `http/security.ts`, `http/sse.ts`), `Database`, `Notices`, `Harnesses`, `HarnessSettings`, `Limits`, and all 4 harness packages + `packages/git`.
-  - Refactored `services/projects.ts` (added `stewardHarness`, `stewardModel`, `beadsMode`, and `forCwd(cwd)` repo/worktree lookup), `services/workspaces.ts` (node-scoped worktrees + `.agentdesk/` git exclusion), and `services/maintenance.ts` (prunes old ended `observed_sessions` and terminal `steward_runs`).
+  - Refactored `services/projects.ts` (added `stewardHarness`, `stewardModel` and `forCwd(cwd)` repo/worktree lookup), `services/workspaces.ts` (node-scoped worktrees + `.agentdesk/` git exclusion), and `services/maintenance.ts` (prunes old ended `observed_sessions` and terminal `steward_runs`).
   - Updated `http/app.ts` & `http/security.ts` to serve `apps/web/dist` at `/` and `/assets/*` (loopback `Host` enforced, no bearer token required for static assets; all API routes strictly require bearer token).
 - **CLI (`apps/cli/src/`):**
   - Trimmed to clean Phase 0 baseline (`status`, `projects`, `ui`, `events`, project-local `skill setup|status|show`).
@@ -154,7 +153,7 @@ Add extension commands:
 - **Phase 2:** UI Context Intake box (`project_intakes` + Steward `assemble` pulling Jira/Confluence/Slack/GitHub via harness MCPs) + Companion Lens views (auto-laid-out Feature Mind Map, Unified Timeline, Research Vault & Pinned Sources, Context Preview, Unassigned Sessions tray).
 - **Phase 3:** On-demand `refresh_sources` + Drift Detection alerts.
 - **Phase 4:** POC/Variant forking (`agentdesk fork`, terminal-agnostic `agentdesk launch`), decision outcomes, and side-by-side comparison (`diff-viewer.tsx`).
-- **Phase 5:** Optional Beads (`bd`/`br`) adapter + docs refresh (done).
+- **Phase 5:** Docs refresh (done). The Beads adapter was built, then removed.
 
 ---
 

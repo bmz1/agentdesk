@@ -17,7 +17,7 @@ Developers keep working natively in their preferred terminal multiplexer (Rex, t
 - **No built-in MCP client/connector runtime.** AgentDesk never implements Jira, Confluence, Slack, or GitHub API/OAuth clients; the Steward Agent invokes the harness's own configured MCPs (plus zero-auth paste/file fallbacks).
 - **No Kanban board or ticket tracker.** Work is modeled as an evolving, branching feature graph grounded in Git reality.
 - **No terminal/multiplexer lock-in and no global harness pollution.** Launch and observation are terminal-agnostic, and hooks are installed **project-locally** per repo rather than globally in `~/`.
-- **No mandatory Beads/Dolt dependency.** Beads (`bd` / `br`) is an optional task-graph adapter, never the core storage engine.
+- **No external task tracker.** AgentDesk SQLite is the only store for tasks and their dependencies. (An optional Beads `bd`/`br` sync was built in Phase 5 and then removed.)
 
 ---
 
@@ -41,7 +41,7 @@ Developers keep working natively in their preferred terminal multiplexer (Rex, t
   │  │ • Git/Worktree watch │   │ • Uses harness's own MCPs      │  │
   │  │ • Hook & log ingester│   │   (Jira/Confluence/Slack/GH)   │  │
   │  │ • Context Compiler   │   │ • Jobs: assemble, refresh,     │  │
-  │  │ • Optional Beads sync│   │   digest, reconcile, compare   │  │
+  │  │                      │   │   digest, reconcile, compare   │  │
   │  └──────────┬───────────┘   └────────────────────────────────┘  │
   └─────────────┼───────────────────────────────────────────────────┘
                 │ HTTP + SSE (127.0.0.1:4317)
@@ -65,7 +65,7 @@ Treated as a fresh product on `rewrite/extension`: old legacy migrations were cl
 
 ### 3.1 Core Tables (Migration 1: `initial`)
 
-- **`projects`**: `id`, `key` (unique), `name`, `repo_path`, `default_branch`, `git_provider`, `default_harness`, `steward_harness`, `steward_model`, `beads_mode` (`'auto'`), `test_command`, `setup_command`, `brief`, `status`, `created_at`, `updated_at`.
+- **`projects`**: `id`, `key` (unique), `name`, `repo_path`, `default_branch`, `git_provider`, `default_harness`, `steward_harness`, `steward_model`, `test_command`, `setup_command`, `brief`, `status`, `created_at`, `updated_at`.
 - **`workspaces`**: `id`, `project_id` (FK → `projects.id` ON DELETE CASCADE), `node_id`, `branch`, `path`, `base_commit`, `cleanup_state`, `setup_state`, `locked_by`, `created_at`.
 
 ### 3.2 Extension Feature Graph Tables (Migration 1: `initial`)
@@ -76,7 +76,7 @@ Treated as a fresh product on `rewrite/extension`: old legacy migrations were cl
    - `status`: `'open' | 'active' | 'ready' | 'merged' | 'parked' | 'dead_end' | 'done'`
    - `title`, `summary` (concise synthesized state), `outcome_reason` (required when `dead_end` or `parked`, captures *why*)
    - `workspace_id` (nullable FK → `workspaces.id`), `branch`, `base_commit`, `head_commit`
-   - `harness` (nullable: last/assigned harness), `external_ref` (nullable: e.g. `beads:<id>` or `jira:<key>`)
+   - `harness` (nullable: last/assigned harness), `external_ref` (nullable: e.g. `jira:<key>`)
    - `verified_at` (nullable: timestamp when deterministic checks/reconciliation confirmed `done`/`merged`)
    - `sort_order`, `created_at`, `updated_at`
 
@@ -238,7 +238,7 @@ Instead of building bespoke MCP connectors or custom LLM loops, AgentDesk runs a
 | **`refresh_sources`** | User clicks Refresh or runs `agentdesk refresh` (optional manual/pre-launch check; no background polling by default) | Existing `pinned_sources` refs + previous `snapshot_hash` + user's harness MCPs | Updated snapshots, **Drift Alerts** (`source_drifted`) when external requirements/Slack decisions change, updated Remaining Tasks & `.agentdesk/context.md` |
 | **`digest`** | `PreCompact`, `SessionEnd`, or explicit `agentdesk sync` (skipped if delta below signal threshold) | Transcript delta since `last_digest_cursor` + `git diff --stat` + active node | Cited `research_items`, `dead_end`/`decision` nodes, updated session & node summaries, Timeline entry, recompiled `.agentdesk/context.md` |
 | **`reconcile`** | Explicit `agentdesk sync` or branch merge to target branch | Living brief + pinned source requirements + `git log`/diffs + test command result | Marks verified tasks `done`/`merged`, flags unaddressed gaps as remaining tasks, marks stale research |
-| **`decompose`** | User asks to break down a goal or complex node | Goal/node + current research vault + repo structure | Child `task` / `exploration` nodes + `depends_on` edges (and syncs to Beads if enabled) |
+| **`decompose`** | User asks to break down a goal or complex node | Goal/node + current research vault + repo structure | Child `task` / `exploration` nodes + `depends_on` edges |
 | **`compare`** | User selects 2+ Variant/POC nodes | Diffs, file lists, test status, and research/notes for each variant | Structured side-by-side trade-off matrix stored on the comparison view |
 
 **How continuous updates stay coherent:**
@@ -248,21 +248,7 @@ Instead of building bespoke MCP connectors or custom LLM loops, AgentDesk runs a
 
 ---
 
-## 7. Optional Beads (`bd` / `br`) Integration
-
-Beads stays **strictly optional** and isolated behind a thin service (`apps/daemon/src/services/beads.ts`):
-
-- **Detection:** If `projects.beads_mode !== 'off'` and `<repoPath>/.beads/` exists and `bd` or `br` is on `PATH`, enable sync.
-- **Boundary:**
-  - Beads owns **task execution items and dependency edges** (`blocks`, `depends_on`, `ready` state).
-  - AgentDesk SQLite owns **Research Vault, Pinned Sources, Drift Alerts, POC Variant comparisons, Observed Sessions, and Timeline** (keeping `.beads/issues.jsonl` clean).
-- **Sync behavior:**
-  - Read `bd list --json` / `bd ready --json` (or `br`) into `project_nodes` (`kind: 'task'`, `external_ref: 'beads:<id>'`) and `node_edges`.
-  - When the Steward runs `decompose` or `reconcile` on a Beads-enabled repo, task mutations call `bd create` / `bd close` / `bd dep add` so terminal harnesses using `bd ready` see updates immediately.
-
----
-
-## 8. Codebase Audit: Keep vs. Refactor vs. Remove
+## 7. Codebase Audit: Keep vs. Refactor vs. Remove
 
 Grounded in the current workspace layout:
 
@@ -283,7 +269,7 @@ Grounded in the current workspace layout:
 | `packages/contracts/src/` | Replace ticket/workflow/approval schemas with `ProjectNode`, `NodeEdge`, `ResearchItem`, `ProjectIntake`, `PinnedSource`, `ObservedSession`, `TimelineEvent`, `StewardRun`, `StewardPatch`, `HookIngestEvent` |
 | `packages/db/src/schema.ts`, `migrations.ts` | Add Migration 14 (`extension_feature_graph`) migrating `project_memory`, creating new tables + FTS5, and dropping retired legacy tables |
 | `apps/daemon/src/services/memory.ts` → `context-compiler.ts` | Replace freeform memory proposals with deterministic, size-capped `.agentdesk/context.md` compilation per worktree |
-| `apps/daemon/src/services/projects.ts` | Add `stewardHarness`, `stewardModel`, `beadsMode`, repo-path lookup (`forCwd`) |
+| `apps/daemon/src/services/projects.ts` | Add `stewardHarness`, `stewardModel`, repo-path lookup (`forCwd`) |
 | `apps/daemon/src/http/app.ts` | Strip legacy ticket/workflow/approval/chat routes; add `/hooks/ingest`, `/projects/:id/intakes`, `/projects/:id/graph`, `/projects/:id/timeline`, `/projects/:id/research`, `/projects/:id/sources`, `/projects/:id/steward`, `/projects/:id/context`, and serve static `apps/web/dist` assets directly |
 | `apps/cli/src/` (`commands.ts`, `main.ts`, `skill.ts`) | Elevate CLI to primary product entry point: `init`, `hook`, `intake`, `brief`, `research`, `timeline`, `source`, `pin`, `note`, `node`, `fork`, `launch`, `refresh`, `sync`, `compare`, `ui` |
 | `apps/desktop/src/renderer/` → `apps/web/` | Drop Electron completely; lean Vite SPA (`@agentdesk/web`) with the 4-view Companion Lens + Context Intake bar |
@@ -300,7 +286,7 @@ Grounded in the current workspace layout:
 
 ---
 
-## 9. Phased Implementation Roadmap
+## 8. Phased Implementation Roadmap
 
 Each phase produces a working, testable vertical slice that passes `pnpm typecheck`, `pnpm lint`, `pnpm test`, and `pnpm build`.
 
@@ -352,20 +338,19 @@ Each phase produces a working, testable vertical slice that passes `pnpm typeche
 - **Steward `compare` job + Compare View:** Side-by-side comparison of 2+ Variant worktrees (architectural trade-offs, files touched, overlapping files, test status, plus `diff-viewer.tsx`).
 - **Steward `decompose` job:** Turn a fuzzy goal or remaining gap into dependency-linked child tasks/explorations.
 
-### Phase 5 — Optional Beads Adapter & Docs Polish
-- Add `apps/daemon/src/services/beads.ts` auto-detecting `.beads/` and bridging `bd` / `br` (`list --json`, `ready --json`, `create`, `close`, `dep add`) into `project_nodes` + `node_edges`.
+### Phase 5 — Docs Polish
+- An optional Beads (`bd` / `br`) task sync was built here and then removed at the owner's request: tasks stay in AgentDesk only.
 - Update [README.md](README.md), [docs/architecture.md](docs/architecture.md), [docs/operations.md](docs/operations.md), and [AGENTS.md](AGENTS.md) to reflect the new extension architecture.
 
 ---
 
-## 10. Verification Plan
+## 9. Verification Plan
 
 1. **Daemon & Extension Unit/Integration Tests (`@effect/vitest` + `TestClock`):**
    - `migrations.test.ts`: Migration 13 → 14 upgrade (`project_memory` preservation, legacy table drop, FTS5 triggers, foreign key integrity).
    - `context-compiler.test.ts`: Determinism, strict character budget cap, dead-end inclusion, drift banners, worktree-specific focus, `.git/info/exclude` hygiene.
    - `observer.test.ts`: Claude/Codex/OpenCode project-local hook ingestion, `<100ms` fast-ack behavior, transcript byte/line cursor tracking (no duplicate digestion), trivial-delta skip gate (zero tokens spent), unassigned session matching.
    - `steward.test.ts`: `MockHarness` Steward runs verifying `assemble` (freeform intake → extracted `pinned_sources` + Living Brief + initial tasks + compiled `.agentdesk/context.md`, plus incremental second intake without clobbering prior state), `StewardPatch` schema validation, rejection of uncited research, read-only permission enforcement, per-project `Semaphore` serialization, and `refresh_sources` drift detection.
-   - `beads.test.ts`: Mocked `bd`/`br` CLI sync preserving non-task AgentDesk data.
 2. **CLI Tests (`apps/cli/test/`):**
    - `init` (idempotent project-local hook/skill installation without clobbering existing `.claude/settings.local.json` or `.codex/hooks.json`, plus `.git/info/exclude`), `hook`, `intake`, `research`, `pin`, `fork`, `launch --print-cmd`, `ui`.
 3. **Browser E2E (`apps/web/e2e/`):**
@@ -375,7 +360,7 @@ Each phase produces a working, testable vertical slice that passes `pnpm typeche
 
 ---
 
-## 11. Locked-In Decisions
+## 10. Locked-In Decisions
 
 1. **Drop Electron:** Serve the Companion Lens (`apps/web`) directly from the local daemon (`http://127.0.0.1:4317`, opened via `agentdesk ui`).
 2. **Strip legacy in Phase 0 (treated as a new product):** Clean slate—remove Electron, chat/ticket/approval/workflow services/routes/UI, `packages/workflows`, `workflows/`, `prompts/`, and replace legacy migrations 1–13 with a clean Migration 1.

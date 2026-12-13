@@ -15,9 +15,6 @@ export type PermissionMode = typeof PermissionMode.Type
 export const ApprovalDecision = Schema.Literals(["allow", "deny"])
 export type ApprovalDecision = typeof ApprovalDecision.Type
 
-export const BeadsMode = Schema.Literals(["off", "auto", "enabled"])
-export type BeadsMode = typeof BeadsMode.Type
-
 export const NodeKind = Schema.Literals(["goal", "exploration", "variant", "task", "decision", "dead_end"])
 export type NodeKind = typeof NodeKind.Type
 
@@ -51,7 +48,6 @@ export const TimelineEventKind = Schema.Literals([
   "variant_decided",
   "commit_landed",
   "task_updated",
-  "tasks_synced",
   "context_compiled",
   "steward_run",
   "brief_updated",

@@ -134,6 +134,26 @@ describe("db migrations", () => {
       { id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/), project_id: "p1", text: "Ship it" }
     ])
     expect(sqlite.prepare("SELECT valid_from, invalidated_at FROM research_items").get()).toEqual({ valid_from: now, invalidated_at: null })
+
+    // Migration 6 removes the Beads integration's column, events and node refs, and keeps the nodes.
+    const node = sqlite.prepare(
+      "INSERT INTO project_nodes (id, project_id, kind, title, status, external_ref, created_at, updated_at) VALUES (?, 'p1', 'task', ?, 'open', ?, ?, ?)"
+    )
+    node.run("n1", "Mirrored", "beads:bd-1", now, now)
+    node.run("n2", "Linked", "jira:PAY-1", now, now)
+    sqlite
+      .prepare(
+        "INSERT INTO timeline_events (id, project_id, kind, actor, title, at) VALUES (1, 'p1', 'tasks_synced', 'steward', 'Synced', ?), (2, 'p1', 'task_updated', 'user', 'Kept', ?)"
+      )
+      .run(now, now)
+    expect(migrate(sqlite, migrations)).toEqual([5, 6])
+    const columns = (sqlite.prepare("PRAGMA table_info(projects)").all() as Array<{ name: string }>).map((c) => c.name)
+    expect(columns).not.toContain("beads_mode")
+    expect(sqlite.prepare("SELECT id, external_ref FROM project_nodes ORDER BY id").all()).toEqual([
+      { id: "n1", external_ref: null },
+      { id: "n2", external_ref: "jira:PAY-1" }
+    ])
+    expect(sqlite.prepare("SELECT id FROM timeline_events").all()).toEqual([{ id: 2 }])
     sqlite.close()
   })
 })

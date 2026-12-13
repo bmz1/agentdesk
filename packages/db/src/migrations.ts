@@ -257,5 +257,14 @@ CREATE TABLE comparisons (
 );
 CREATE INDEX comparisons_project_idx ON comparisons(project_id, created_at);
 `
+  },
+  {
+    id: 6,
+    name: "drop_beads",
+    sql: /* sql */ `
+ALTER TABLE projects DROP COLUMN beads_mode;
+DELETE FROM timeline_events WHERE kind = 'tasks_synced';
+UPDATE project_nodes SET external_ref = NULL WHERE external_ref LIKE 'beads:%';
+`
   }
 ]
