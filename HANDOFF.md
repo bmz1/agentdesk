@@ -8,6 +8,13 @@
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
+### Memory redesign (after Phase 2)
+
+- Migration 4 (`itemized_memory`) itemizes the brief (`brief_items`), adds validity windows and content hashes to research, and lets consolidation collapse timeline events. Restart the daemon to apply it. Design and rationale: [docs/memory.md](docs/memory.md).
+- Steward patches use `briefOps` instead of `brief`, and may `supersedes`, `retireResearch` and `confirmResearch`. The new `consolidate` job runs on demand, every 10 digests and on idle projects.
+- New recall surface: short refs in context.md, `GET /projects/:id/memory/:ref`, `agentdesk show`, `agentdesk consolidate`, `agentdesk mcp`.
+- Not done yet: the measurement questions in docs/memory.md, and a code indexer integration for symbol citations.
+
 ### Using Phase 2
 
 - Run `bun run build` and restart the daemon. Open the URL printed by `agentdesk ui`. Register a local repository and provide optional initial context. Select `mock` for a local walkthrough without provider calls. The project header accepts more context with Cmd/Ctrl+Enter. The CLI accepts `agentdesk intake "notes and references"` or piped text.

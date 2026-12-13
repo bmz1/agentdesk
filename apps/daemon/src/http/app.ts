@@ -10,6 +10,8 @@ import {
   UpdateNodeBody,
   CreateEdgeBody,
   CreateResearchBody,
+  RetireResearchBody,
+  BriefOpsBody,
   CreateProjectBody,
   UpdateHarnessSettingsBody,
   UpdateProjectBody
@@ -26,6 +28,7 @@ import { Steward } from "../services/steward"
 import { Graph } from "../services/graph"
 import { Timeline } from "../services/timeline"
 import { Research } from "../services/research"
+import { Memory } from "../services/memory"
 import { ContextCompiler } from "../services/context-compiler"
 import { Database } from "../services/database"
 import { HarnessSettings } from "../services/harness-settings"
@@ -252,7 +255,7 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
   app.get("/projects/:id/research", (c) =>
     respond(
       c,
-      Research.use((s) => s.list(id(c), c.req.query("q")))
+      Research.use((s) => s.list(id(c), c.req.query("q"), c.req.query("history") === "1"))
     )
   )
   app.post("/projects/:id/research", (c) =>
@@ -269,9 +272,39 @@ export const makeApp = (runtime: AppRuntime, config: DaemonConfigShape) => {
     respond(
       c,
       body(c, CreateResearchBody).pipe(
-        Effect.flatMap((b) => Research.use((s) => s.save(id(c), b, c.req.param("itemId")))),
+        Effect.flatMap((b) => Research.use((s) => s.revise(id(c), c.req.param("itemId"), b))),
         refresh(id(c))
       )
+    )
+  )
+  app.post("/projects/:id/research/:itemId/retire", (c) =>
+    respond(
+      c,
+      body(c, RetireResearchBody).pipe(
+        Effect.flatMap((b) => Research.use((s) => s.retire(id(c), c.req.param("itemId"), b.reason))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.get("/projects/:id/brief", (c) =>
+    respond(
+      c,
+      Memory.use((s) => s.brief(id(c), c.req.query("all") === "1"))
+    )
+  )
+  app.post("/projects/:id/brief", (c) =>
+    respond(
+      c,
+      body(c, BriefOpsBody).pipe(
+        Effect.flatMap((b) => Memory.use((s) => s.editBrief(id(c), b.ops))),
+        refresh(id(c))
+      )
+    )
+  )
+  app.get("/projects/:id/memory/:ref", (c) =>
+    respond(
+      c,
+      Memory.use((s) => s.get(id(c), decodeURIComponent(c.req.param("ref"))))
     )
   )
   app.delete("/projects/:id/research/:itemId", (c) =>

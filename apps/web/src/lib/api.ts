@@ -1,4 +1,5 @@
 import type {
+  BriefItem,
   ProjectGraph,
   TimelineEvent,
   ResearchItem,
@@ -69,7 +70,9 @@ export const api = {
 
   graph: (id: string) => request<ProjectGraph>("GET", "/projects/" + id + "/graph"),
   timeline: (id: string) => request<TimelineEvent[]>("GET", "/projects/" + id + "/timeline?limit=500"),
-  research: (id: string, query: string) => request<ResearchItem[]>("GET", "/projects/" + id + "/research?q=" + encodeURIComponent(query)),
+  research: (id: string, query: string, history = false) =>
+    request<ResearchItem[]>("GET", "/projects/" + id + "/research?q=" + encodeURIComponent(query) + (history ? "&history=1" : "")),
+  brief: (id: string) => request<BriefItem[]>("GET", "/projects/" + id + "/brief"),
   sources: (id: string) => request<PinnedSource[]>("GET", "/projects/" + id + "/sources"),
   sessions: (id: string) => request<ObservedSession[]>("GET", "/projects/" + id + "/sessions"),
   attach: (id: string, sid: string, nodeId: string | null) =>

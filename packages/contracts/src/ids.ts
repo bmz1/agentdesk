@@ -27,7 +27,7 @@ export type NodeStatus = typeof NodeStatus.Type
 export const EdgeRelation = Schema.Literals(["parent", "depends_on", "blocks", "forked_from", "supersedes", "informs"])
 export type EdgeRelation = typeof EdgeRelation.Type
 
-export const CitationKind = Schema.Literals(["file", "commit", "url", "session", "source"])
+export const CitationKind = Schema.Literals(["file", "commit", "url", "session", "source", "memory"])
 export type CitationKind = typeof CitationKind.Type
 
 export const IntakeStatus = Schema.Literals(["pending", "processing", "assembled", "failed"])
@@ -52,14 +52,19 @@ export const TimelineEventKind = Schema.Literals([
   "commit_landed",
   "task_updated",
   "context_compiled",
-  "steward_run"
+  "steward_run",
+  "brief_updated",
+  "research_superseded",
+  "research_retired",
+  "memory_consolidated",
+  "timeline_summarized"
 ])
 export type TimelineEventKind = typeof TimelineEventKind.Type
 
 export const TimelineActor = Schema.Literals(["user", "steward", "hook", "git"])
 export type TimelineActor = typeof TimelineActor.Type
 
-export const StewardJobKind = Schema.Literals(["assemble", "refresh_sources", "digest", "reconcile", "decompose", "compare"])
+export const StewardJobKind = Schema.Literals(["assemble", "refresh_sources", "digest", "reconcile", "consolidate", "decompose", "compare"])
 export type StewardJobKind = typeof StewardJobKind.Type
 
 export const StewardTrigger = Schema.Literals([
@@ -70,7 +75,9 @@ export const StewardTrigger = Schema.Literals([
   "hook_stop",
   "hook_session_end",
   "git_commit",
-  "cli"
+  "cli",
+  "idle",
+  "digest_count"
 ])
 export type StewardTrigger = typeof StewardTrigger.Type
 
@@ -79,3 +86,10 @@ export type StewardRunStatus = typeof StewardRunStatus.Type
 
 export const HookEventKind = Schema.Literals(["session_start", "pre_compact", "stop", "session_end", "git_commit"])
 export type HookEventKind = typeof HookEventKind.Type
+
+/** Prefixes of the short references (`r:1a2b3c`) that context.md and the CLI use for memory items. */
+export const MemoryRefKind = Schema.Literals(["b", "r", "n"])
+export type MemoryRefKind = typeof MemoryRefKind.Type
+export const SHORT_REF_LENGTH = 6
+/** `r:1a2b3c`: a stable, prefix-resolvable reference to a brief item (b), research item (r) or node (n). */
+export const shortRef = (kind: MemoryRefKind, id: string) => kind + ":" + id.replace(/-/g, "").slice(0, SHORT_REF_LENGTH)

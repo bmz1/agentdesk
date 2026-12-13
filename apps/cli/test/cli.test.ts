@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import { makeRepo, startTestDaemon } from "../../daemon/test/helpers"
 import { CliEnv, sseParser } from "../src/client"
 import { program, resolveOne } from "../src/commands"
+import { handleMcp } from "../src/mcp"
 import { CliFailure, Exit } from "../src/errors"
 import { SKILL_FILE } from "../src/skill"
 
@@ -204,4 +205,48 @@ it("accepts intake arguments and piped notes verbatim", async () => {
   const exec = cli(daemonEnv(daemon.url), cwd, "More notes\nENG-22\n")
   expect((await exec("intake", "Initial notes", "--json")).json().rawInput).toBe("Initial notes")
   expect((await exec("intake", "--json")).json().rawInput).toBe("More notes\nENG-22\n")
+})
+
+it("recalls memory in stages: search, timeline, then one item by short ref", async () => {
+  const { daemon, api } = await startTestDaemon()
+  cleanups.push(daemon.stop)
+  const cwd = makeRepo()
+  const { id } = await api.post("/projects", { name: "Demo", repoPath: cwd, defaultHarness: "mock", brief: "Ship v2" })
+  const exec = cli(daemonEnv(daemon.url), cwd)
+  const first = (await exec("note", "Uses SQS", "--cite", "README.md:1", "--json")).json()
+  const second = (await exec("note", "Uses Kafka", "--cite", "README.md:1", "--supersedes", first.ref, "--json")).json()
+  expect((await exec("research")).stdout).toBe("[" + second.ref + "] Uses Kafka (README.md:1)")
+  expect((await exec("research", "--history")).stdout).toContain("[" + first.ref + "] [superseded] Uses SQS")
+  const shown = (await exec("show", first.ref)).stdout
+  expect(shown).toContain("Versions:")
+  expect(shown).toContain("Uses Kafka")
+  const brief = (await api.get("/projects/" + id + "/brief"))[0]
+  expect((await exec("show", brief.ref)).stdout).toContain("Ship v2")
+  expect((await exec("brief")).stdout).toContain("[" + brief.ref + "]")
+  expect(await exec("show", "r:ffffff")).toMatchObject({ code: Exit.target })
+})
+
+it("answers MCP tool calls through the daemon", async () => {
+  const calls: string[] = []
+  const backend = {
+    get: (path: string) => (calls.push(path), Effect.succeed(path === "/context" ? { content: "# ctx" } : [{ ref: "r:abc123" }]))
+  }
+  const run = (method: string, params?: Record<string, unknown>) =>
+    Effect.runPromise(handleMcp({ jsonrpc: "2.0", id: 1, method, params }, backend)) as Promise<any>
+  expect((await run("initialize", { protocolVersion: "2025-06-18" })).result.capabilities).toEqual({ tools: {} })
+  expect(await Effect.runPromise(handleMcp({ jsonrpc: "2.0", method: "notifications/initialized" }, backend))).toBeUndefined()
+  expect((await run("tools/list")).result.tools.map((t: { name: string }) => t.name)).toEqual([
+    "agentdesk_search",
+    "agentdesk_timeline",
+    "agentdesk_get",
+    "agentdesk_brief"
+  ])
+  expect(
+    (await run("tools/call", { name: "agentdesk_search", arguments: { query: "kafka queue", history: true } })).result.content[0].text
+  ).toContain("r:abc123")
+  expect((await run("tools/call", { name: "agentdesk_brief", arguments: {} })).result.content[0].text).toBe("# ctx")
+  await run("tools/call", { name: "agentdesk_get", arguments: { ref: "r:abc123" } })
+  expect(calls).toEqual(["/research?q=kafka%20queue&history=1", "/context", "/memory/r%3Aabc123"])
+  expect((await run("tools/call", { name: "nope" })).error.code).toBe(-32602)
+  expect((await run("resources/list")).error.code).toBe(-32601)
 })

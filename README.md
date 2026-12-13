@@ -1,122 +1,124 @@
-<p align="center">
-  <img src="apps/desktop/resources/icon.png" width="88" alt="" />
-</p>
-
 <h1 align="center">AgentDesk</h1>
 
-<p align="center"><strong>A local desktop workspace for Claude Code, Codex, and OpenCode.</strong></p>
+<p align="center"><strong>A local-first memory for Claude Code, Codex, OpenCode and Antigravity.</strong></p>
 
 <p align="center">
-  Give a project a goal, hand agents jobs toward it, answer questions and approve tool calls as it works, then review its diff before opening a draft PR.
+  Keep using your coding agents exactly as you do today. AgentDesk keeps one continuous, cited understanding of your project across agents, sessions, branches and terminals.
 </p>
 
 <p align="center">
-  <a href="#try-it">Try it</a> · <a href="#how-work-flows">How work flows</a> · <a href="#command-line">CLI</a> · <a href="#development">Development</a>
+  <a href="#try-it">Try it</a> · <a href="#how-it-works">How it works</a> · <a href="#project-memory">Memory</a> · <a href="#command-line">CLI</a> · <a href="#development">Development</a>
 </p>
 
-[![AgentDesk showing an agent conversation next to a Git diff with inline review feedback](docs/screenshots/review-changes.png)](docs/screenshots/review-changes.png)
+## Why
 
-*Chat + changes keeps the conversation, worktree diff, and review comments in one view. Screenshots use AgentDesk’s built-in mock agent and demo jobs.*
+When you work with several coding agents, you become the integration layer between them:
+
+- Claude researches an architecture, and Codex never learns what it found.
+- One agent tries an approach that fails, and another repeats it the next day.
+- You have five worktrees open and lose track of what is happening where.
+- Every new session starts with explaining the feature, requirements and progress again.
+- Requirements are scattered across Jira, Slack, Confluence, GitHub and your own notes.
+
+AgentDesk takes over that coordination work. It is not a chat client and not an agent runner: your agents stay in your terminal.
 
 ## Try it
 
-Build and run from source with **Node.js 22.12+**, **pnpm** (version pinned in [package.json](package.json)), and **Git**.
+Requires **Bun 1.4+**, **Node.js 22+** and **Git** ([mise.toml](mise.toml) pins both runtimes).
 
 ```bash
 git clone https://github.com/bmz1/agentdesk.git
 cd agentdesk
-pnpm install --frozen-lockfile
-pnpm dev:daemon
+bun install --frozen-lockfile
+bun run build
+bun run dev:daemon
 ```
 
-In a second terminal, from the checkout:
+Put the compiled CLI (`apps/cli/dist/agentdesk`) on your `PATH`, then in the repository you want to work on:
 
 ```bash
-pnpm seed:demo
-pnpm dev:desktop
+agentdesk init          # register the repo and install project-local hooks
+agentdesk intake "Goal: add retries to payments. See PAY-13 and https://github.com/acme/pay/pull/42"
+agentdesk ui            # print the URL of the browser companion
 ```
 
-1. Open **Demo service** and pick the **Document the release process** job.
-2. Select **Agent → Start agent**. The demo project already uses the built-in mock agent, so it needs no provider account.
-3. Allow the file write, then open **Chat + changes** to see the worktree diff and leave a line comment.
+Start `claude`, `codex`, `opencode` or `agy` in that repository as usual. Each session starts with `.agentdesk/context.md`, and its work is digested back into the project when it compacts or ends.
 
-To work on your own code, register a local Git repository in **Projects** and select an installed, authenticated harness. **Settings → Harnesses** shows what the daemon detects. See [Operations](docs/operations.md#harness-login) for harness sign-in. Draft PRs to GitHub or GitLab use an authenticated `gh` or `glab` CLI.
+To try it without provider calls, register the project in the companion and pick the `mock` harness, which also runs its Steward.
 
-<details>
-<summary>Run the UI in a browser</summary>
+## How it works
 
-Keep the daemon running and start `pnpm dev:web`. With the default local configuration, print the one-time connection URL and open it in your browser:
-
-```bash
-printf 'http://localhost:5173/?daemon=http://127.0.0.1:4317&token=%s\n' "$(cat ~/.agentdesk/token)"
+```
+ your terminals: claude · codex · opencode · agy
+   │  project-local hooks (SessionStart, PreCompact, SessionEnd)   ▲ .agentdesk/context.md
+   ▼                                                                │ agentdesk research | show | timeline
+ AgentDesk daemon (127.0.0.1:4317, SQLite)
+   ├─ deterministic layer: Git and worktree state, transcript deltas, context compiler (no tokens)
+   └─ Steward: a read-only headless run of your own harness, using your own MCPs
+        jobs: assemble · digest · reconcile · consolidate
+   │ HTTP + SSE
+   ▼
+ Companion lens in your browser: mind map, timeline, research vault, context preview
 ```
 
-The URL contains your local daemon token. Electron connects automatically using `~/.agentdesk/daemon.json`.
+- **`agentdesk init`** writes hooks only inside the repository (`.claude/settings.local.json`, `.codex/hooks.json`, `.opencode/plugins/agentdesk.ts`, `.agents/hooks.json`) and excludes them and `.agentdesk/` through `.git/info/exclude`. Nothing in `~/` changes.
+- **Intake.** Paste goals, ticket keys, links and notes into the companion's context bar or `agentdesk intake`. The Steward `assemble` job reads the references through the MCP servers your harness already has, pins them as sources, and seeds the brief, tasks and cited findings.
+- **Digest.** On `PreCompact`, `SessionEnd` or `agentdesk sync`, the Steward reads only the new part of the transcript and records findings, decisions and dead ends. Trivial turns are skipped, and digests default to a small model.
+- **Reconcile.** `agentdesk sync` also checks remaining tasks against Git and the project's test command.
+- **context.md** is regenerated per worktree, at most 3,200 characters: the brief, the worktree's focus, what landed and what is in flight, current findings, dead ends, unblocked tasks and pinned sources.
 
-</details>
+The Steward runs in plan or read-only mode and returns a validated JSON patch. A rejected reference rolls the whole patch back.
 
-## How work flows
+## Project memory
 
-### Projects, jobs, and sessions
+Memory is built to stay accurate over months of sessions. See [docs/memory.md](docs/memory.md) for the full design.
 
-A **project** is a goal: a feature, a product, or a release, tied to one Git repository. Give it a short goal and a status (active, paused, done).
+- **Itemized brief.** The brief is a list of items. The Steward adds, updates or removes single items and marks items that helped or misled an agent, instead of rewriting a summary that loses detail each time.
+- **Findings with history.** A newer finding supersedes an older one with `valid_from`, `invalidated_at` and `superseded_by`, so you can see what the project believed last week and why it changed.
+- **Content-based staleness.** Citations store a hash of the cited lines. Branch switches and editor saves that leave the text unchanged do not flag research; edited or deleted code does.
+- **Consolidation.** A cheap `consolidate` job merges near-duplicate findings, re-checks stale ones against the code, drops brief items marked harmful and collapses old timeline entries. It runs every 10 digests, when a project goes idle, or on `agentdesk consolidate`.
+- **Staged recall.** context.md shows short refs such as `[r:7c8d9e]`. Agents search, read the timeline, then open one item with its citations and history using `agentdesk show r:7c8d9e`, or the same tools over MCP with `agentdesk mcp`.
 
-- A **job** is something an agent works toward, with an optional definition of done. AgentDesk tracks its state (queued, running, needs you, needs review, blocked, done) as agents work and you review.
-- A **session** is a one-off conversation with an agent. Use **Make it a job** when it turns into work worth tracking.
-- The project's **memory** holds the decisions, conventions, and gotchas every agent in the project should know. It and the goal are given to every agent up front. Edit it yourself, or let agents propose updates: each proposal waits on **Today** as a diff for you to approve.
-
-[![Demo service project page with its goal, jobs grouped by state, and the shared memory](docs/screenshots/project-page.png)](docs/screenshots/project-page.png)
-
-### Run agents in parallel
-
-Pick a harness, model, and permissions per job. Each job or session gets a Git worktree and branch, so different tasks can run against the same repository without editing the same checkout. Set a project setup script if new worktrees need dependencies or configuration.
-
-The **Agents** view shows which sessions are working, need input, or are ready for follow-up. The **Inbox** collects pending approvals and unread updates. Approve or deny tool calls and answer agent questions directly in the conversation. Starting an agent marks a job running; a turn that leaves changes moves it to needs review, and you mark it done. Open the command palette with **⌘K / Ctrl+K** or jump to the next agent that needs you with **⌘J / Ctrl+J**.
-
-[![Live agent session with a plan checklist and a file-write approval awaiting a decision](docs/screenshots/agent-approval.png)](docs/screenshots/agent-approval.png)
-
-### Review changes and open a draft PR
-
-Leave comments on individual diff lines and send unresolved feedback back to an agent with the original code and line context.
-
-For repeatable work, run a [versioned YAML workflow](docs/workflows.md). The bundled [plan-to-PR workflow](workflows/plan-implement-test-pr.yaml) pauses for plan approval, implements the change, runs the project’s tests with bounded retries, and runs an agent review. It asks for approval again before opening a draft PR.
-
-[![Plan-to-PR workflow paused at the Approve plan gate](docs/screenshots/workflow-plan.png)](docs/screenshots/workflow-plan.png)
-
-## What runs locally
-
-The Electron app and CLI talk to a loopback-only, token-authenticated daemon over HTTP. The daemon owns the agent processes, streams events to the UI over SSE, and stores projects, jobs, transcripts, and workflow state in SQLite. It keeps running when the app window closes. If the daemon restarts, interrupted sessions and workflows can be resumed. See [Architecture](docs/architecture.md) and [Recovery behavior](docs/operations.md#recovery-behaviour).
-
-Git worktrees provide checkout isolation. Process isolation depends on the harness and sandbox configuration. Model requests use the provider configured in your harness. See [Security](docs/security.md) for permissions and the trust boundary.
+AgentDesk does not index code structure. Citations can name a symbol next to a file and line, so a code indexer such as codebase-memory-mcp can take it from there.
 
 ## Command line
 
-Run these from the AgentDesk checkout. Use `--project` when starting work for a different registered repository.
-
 ```bash
-pnpm agentdesk ls --attention
-pnpm agentdesk new "Add a /health endpoint" --project DEMO --wait
-pnpm agentdesk send DEMO-2 "Add a test for the error case" --wait
-pnpm agentdesk events --json
+agentdesk init [--harness claude|codex|opencode|antigravity|all]
+agentdesk intake "<notes and links>"        # or pipe text in
+agentdesk brief                             # the context.md for this worktree
+agentdesk research "<query>" [--history]
+agentdesk timeline --limit 10 [--all]
+agentdesk show <r:…|b:…|n:…>
+agentdesk note "<finding>" --cite src/a.ts:12 [--supersedes r:…]
+agentdesk sync                              # digest new activity, then reconcile
+agentdesk consolidate
+agentdesk mcp                               # stdio MCP server: search, timeline, get, brief
+agentdesk ui
 ```
 
-Run `pnpm agentdesk --help` for commands and exit codes. To call `agentdesk` directly from other repositories or scripts, run `pnpm --filter @agentdesk/cli build` and expose `apps/cli/dist/main.js` on your `PATH` as `agentdesk`.
+Add `--json` to any command for machine-readable output. `agentdesk --help` lists exit codes, and `agentdesk skill` prints the instructions agents receive.
+
+## What runs locally
+
+The daemon listens on `127.0.0.1` only and requires a per-install token for every API call. It stores projects, findings, sources, sessions and the timeline in SQLite under `~/.agentdesk`. Steward runs use your installed harness and its provider configuration, so they may incur provider charges. Antigravity Steward runs use the local `agy` binary in plan mode with write, command and MCP tools denied. See [docs/security.md](docs/security.md).
 
 ## Development
 
 | Area | Location |
 | --- | --- |
-| Electron shell and React renderer | [apps/desktop](apps/desktop) |
-| Effect services, Hono API, and agent supervision | [apps/daemon](apps/daemon) |
-| CLI | [apps/cli](apps/cli) |
-| Provider adapters, shared contracts, SQLite schema, Git, and workflow engine | [packages](packages) |
+| Effect services, Hono API, Steward and context compiler | [apps/daemon](apps/daemon) |
+| CLI, hooks and MCP server | [apps/cli](apps/cli) |
+| Browser companion (Vite, React, TanStack) | [apps/web](apps/web) |
+| Contracts, SQLite schema, Git and harness adapters | [packages](packages) |
 
 ```bash
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm --filter @agentdesk/desktop exec playwright install chromium
-pnpm e2e
+bun run format:check
+bun run lint
+bun run typecheck
+bun run test
+bun run build
+bun run e2e        # browser walkthrough against an isolated daemon and the mock Steward
 ```
 
-Browser E2E tests use the app renderer, a real daemon, and the mock harness. See [Operations](docs/operations.md) for configuration and troubleshooting, and [AGENTS.md](AGENTS.md) for test commands that exercise native Electron behavior and authenticated harnesses.
+[REWRITE.md](REWRITE.md) holds the product plan and roadmap, [HANDOFF.md](HANDOFF.md) the current state, and [AGENTS.md](AGENTS.md) the conventions for contributors and coding agents.

@@ -11,12 +11,13 @@ export const Route = createFileRoute("/projects/$projectId/research")({ componen
 function Research() {
   const { projectId: id } = Route.useParams()
   const [state, dispatch] = useReducer(
-    (s: { search: string; node: string }, a: { type: "search" | "node"; value: string }) => ({ ...s, [a.type]: a.value }),
-    { search: "", node: "" }
+    (s: { search: string; node: string; history: boolean }, a: { type: "search" | "node"; value: string } | { type: "history" }) =>
+      a.type === "history" ? { ...s, history: !s.history } : { ...s, [a.type]: a.value },
+    { search: "", node: "", history: false }
   )
   const query = useDeferredValue(state.search)
   const { data: sources = [], error: sourceError } = useQuery(q.sources(id))
-  const { data: items = [], isLoading, error } = useQuery(q.research(id, query))
+  const { data: items = [], isLoading, error } = useQuery(q.research(id, query, state.history))
   const { data: graph } = useQuery(q.graph(id))
   const { data: context, error: contextError } = useQuery(q.context(id, state.node || undefined))
   return (
@@ -35,6 +36,10 @@ function Research() {
               onChange={(e) => dispatch({ type: "search", value: e.target.value })}
             />
           </label>
+          <label className="mt-3 flex items-center gap-2 text-xs text-fg-muted">
+            <input type="checkbox" checked={state.history} onChange={() => dispatch({ type: "history" })} />
+            Include superseded and retired findings
+          </label>
           {!items.length && (
             <p className="pt-4 text-sm text-fg-muted">
               {error?.message ??
@@ -46,12 +51,22 @@ function Research() {
             </p>
           )}
           {items.map((item) => (
-            <article key={item.id} className="mt-4 border-t pt-4 wrap-anywhere">
+            <article key={item.id} className={"mt-4 border-t pt-4 wrap-anywhere" + (item.invalidatedAt ? " opacity-60" : "")}>
               <h3 className="text-sm font-semibold">
-                {item.title} {item.stale && <Badge tone="warning">File changed</Badge>}
+                {item.title} <Badge tone="outline">{item.ref}</Badge>{" "}
+                {item.invalidatedAt ? (
+                  <Badge title={item.invalidationReason ?? undefined}>{item.supersededBy ? "Superseded" : "Retired"}</Badge>
+                ) : (
+                  item.stale && <Badge tone="warning">Cited code changed</Badge>
+                )}
               </h3>
               <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-fg-muted">{item.finding}</p>
               <Citations items={item.citations} sources={sources} />
+              <p className="mt-1 text-[11px] text-fg-muted">
+                Since {item.validFrom.slice(0, 10)}
+                {item.invalidatedAt && " until " + item.invalidatedAt.slice(0, 10) + " · " + item.invalidationReason}
+                {item.verifiedAt && " · re-checked " + item.verifiedAt.slice(0, 10)}
+              </p>
             </article>
           ))}
         </section>

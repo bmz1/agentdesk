@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { eq } from "drizzle-orm"
+import BetterSqlite3 from "better-sqlite3"
 import { afterEach, describe, expect, it } from "vitest"
 import { migrate, migrations, openDatabase, projectNodes, projects, researchItems } from "../src"
 
@@ -97,5 +98,37 @@ describe("db migrations", () => {
     expect(opened.db.select().from(researchItems).all()).toEqual([])
     expect(search("jittered")).toEqual([])
     opened.close()
+  })
+
+  it("itemizes existing briefs and starts research validity at capture time", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentdesk-db-"))
+    dirs.push(dir)
+    const sqlite = new BetterSqlite3(join(dir, "test.db"))
+    migrate(
+      sqlite,
+      migrations.filter((m) => m.id < 4)
+    )
+    const now = "2026-12-01T00:00:00.000Z"
+    const project = sqlite.prepare(
+      "INSERT INTO projects (id, key, name, repo_path, default_branch, git_provider, default_harness, brief, created_at, updated_at) VALUES (?, ?, 'P', '/r', 'main', 'none', 'mock', ?, ?, ?)"
+    )
+    project.run("p1", "P1", "Ship it", now, now)
+    project.run("p2", "P2", "", now, now)
+    sqlite
+      .prepare(
+        "INSERT INTO research_items (id, project_id, title, finding, citations, file_stamps, created_at, updated_at) VALUES ('r1', 'p1', 't', 'f', '[]', '[]', ?, ?)"
+      )
+      .run(now, now)
+    expect(migrate(sqlite, migrations)).toEqual([4])
+    const items = sqlite.prepare("SELECT id, project_id, text FROM brief_items").all() as Array<{
+      id: string
+      project_id: string
+      text: string
+    }>
+    expect(items).toEqual([
+      { id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/), project_id: "p1", text: "Ship it" }
+    ])
+    expect(sqlite.prepare("SELECT valid_from, invalidated_at FROM research_items").get()).toEqual({ valid_from: now, invalidated_at: null })
+    sqlite.close()
   })
 })

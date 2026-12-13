@@ -147,6 +147,7 @@ function MindMap() {
   const check = runs.find((r) => r.testStatus)
   const { data: research = [] } = useQuery(q.research(id))
   const { data: sessions = [] } = useQuery(q.sessions(id))
+  const { data: brief = [] } = useQuery(q.brief(id))
   const [selected, dispatch] = useReducer((_: string, a: { type: "select"; id: string }) => a.id, "")
   if (!graph) return <p>{error?.message ?? "Loading map…"}</p>
   const { cards, paths, width, height } = layout(graph, research)
@@ -158,9 +159,19 @@ function MindMap() {
       <section className="flex flex-wrap items-start justify-between gap-5 rounded-xl border bg-bg p-5">
         <div className="min-w-0 flex-1 basis-96">
           <h2 className="mb-1 text-xs font-semibold tracking-wider text-fg-muted uppercase">Living brief</h2>
-          <p className="max-w-3xl text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-            {project?.brief || "Add a goal or paste your notes above to start the map."}
-          </p>
+          {brief.length ? (
+            <ul className="max-w-3xl list-disc space-y-0.5 pl-4 text-sm leading-relaxed wrap-anywhere">
+              {brief.map((b) => (
+                <li key={b.id}>
+                  {b.text} <span className="font-mono text-[11px] text-fg-muted">{b.ref}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="max-w-3xl text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+              {project?.brief || "Add a goal or paste your notes above to start the map."}
+            </p>
+          )}
         </div>
         <div className="flex gap-6">
           {[

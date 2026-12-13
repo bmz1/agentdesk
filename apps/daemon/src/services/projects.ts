@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import { recordIntake } from "./assembly"
+import { replaceBrief } from "./brief"
 import type { CreateProjectBody, Project, ProjectIntake, UpdateProjectBody } from "@agentdesk/contracts"
 import { projects, workspaces } from "@agentdesk/db"
 import * as Git from "@agentdesk/git"
@@ -141,13 +142,14 @@ export const ProjectsLive = Layer.effect(
         beadsMode: body.beadsMode ?? "auto",
         testCommand: body.testCommand ?? null,
         setupCommand: body.setupCommand?.trim() || null,
-        brief: body.brief?.trim() ?? "",
+        brief: "",
         status: "active",
         createdAt: now,
         updatedAt: now
       }
       const intake = yield* tx((db) => {
         db.insert(projects).values(row).run()
+        if (body.brief?.trim()) row.brief = replaceBrief(db, row.id, body.brief, now)
         return body.initialContext ? recordIntake(db, row.id, body.initialContext) : undefined
       })
       yield* notices.publish({ topic: "projects", projectId: row.id })
@@ -159,9 +161,8 @@ export const ProjectsLive = Layer.effect(
       yield* get(id)
       const updatedAt = yield* nowIso
       const repoPath = body.repoPath ? yield* validateRepo(body.repoPath) : undefined
-      yield* use((db) =>
-        db
-          .update(projects)
+      yield* tx((db) => {
+        db.update(projects)
           .set({
             ...(body.name !== undefined && { name: body.name }),
             ...(repoPath !== undefined && { repoPath }),
@@ -173,14 +174,16 @@ export const ProjectsLive = Layer.effect(
             ...(body.beadsMode !== undefined && { beadsMode: body.beadsMode }),
             ...(body.testCommand !== undefined && { testCommand: body.testCommand }),
             ...(body.setupCommand !== undefined && { setupCommand: body.setupCommand?.trim() || null }),
-            ...(body.brief !== undefined && { brief: body.brief.trim() }),
             ...(body.status !== undefined && { status: body.status }),
             updatedAt
           })
           .where(eq(projects.id, id))
           .run()
-      )
+        // The brief is itemized: a text edit becomes item-level adds and removes.
+        if (body.brief !== undefined) replaceBrief(db, id, body.brief, updatedAt)
+      })
       yield* notices.publish({ topic: "projects", projectId: id })
+      if (body.brief !== undefined) yield* notices.publish({ topic: "brief", projectId: id })
       return yield* get(id)
     })
 

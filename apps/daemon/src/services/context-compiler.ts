@@ -1,10 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { CompiledContext, Project } from "@agentdesk/contracts"
+import { type CompiledContext, type Project, shortRef } from "@agentdesk/contracts"
 import { pinnedSources, projectNodes, researchItems, settings, workspaces } from "@agentdesk/db"
 import * as Git from "@agentdesk/git"
 import { redactSecrets } from "@agentdesk/harness-core"
-import { desc, eq } from "drizzle-orm"
+import { and, desc, eq, isNull } from "drizzle-orm"
 import { Context, Effect, Layer, Semaphore } from "effect"
 import { ChildProcessSpawner } from "effect/process"
 import { BadRequest } from "../errors"
@@ -12,7 +12,8 @@ import { newId } from "../util"
 import { graph } from "./graph"
 import { Notices } from "./notices"
 import { Projects } from "./projects"
-import { flagStale } from "./research"
+import { refreshStale } from "./research"
+import { isHarmful, currentBrief } from "./brief"
 import { projectStore, requireNode } from "./project-store"
 import { append } from "./timeline"
 import { canonicalPath } from "./workspaces"
@@ -88,7 +89,7 @@ const make = Effect.gen(function* () {
           .all()
           .filter((w) => w.cleanupState !== "removed")
         const updatedAt = new Date().toISOString()
-        const stale = flagStale(db, id)
+        const stale = refreshStale(db, id)
         const key = "git-head:" + id
         const prev = db.select().from(settings).where(eq(settings.key, key)).get()?.value
         const latest = log.split("\n")[0]
@@ -115,9 +116,11 @@ const make = Effect.gen(function* () {
         const research = db
           .select()
           .from(researchItems)
-          .where(eq(researchItems.projectId, id))
+          .where(and(eq(researchItems.projectId, id), isNull(researchItems.invalidatedAt)))
           .orderBy(desc(researchItems.updatedAt), researchItems.id)
           .all()
+        // Items that digests found misleading sink to the end and are dropped first by the size cap.
+        const brief = currentBrief(db, id).sort((a, b) => Number(isHarmful(a)) - Number(isHarmful(b)))
         const ready = new Set(g.unblockedTaskIds)
         const tasks = g.nodes
           .filter((n) => n.kind === "task" && ["open", "ready", "active"].includes(n.status))
@@ -145,7 +148,11 @@ const make = Effect.gen(function* () {
                 [
                   header,
                   "# " + line(p.name + " (" + p.key + ")", 80),
-                  section("Living Brief", [line(p.brief || p.name, 360)], 370),
+                  section(
+                    "Living Brief",
+                    brief.length ? brief.map((b) => line(b.text, 200) + " [" + shortRef("b", b.id) + "]") : [line(p.name, 80)],
+                    460
+                  ),
                   section(
                     "Current Worktree Focus",
                     [
@@ -186,21 +193,25 @@ const make = Effect.gen(function* () {
                     research
                       .filter((r) => !r.stale && r.citations.length)
                       .sort((a, b) => Number(b.nodeId === node?.id) - Number(a.nodeId === node?.id))
-                      .map((r) => line(r.finding, 115) + " (" + line(r.citations[0]!.ref, 55) + ")")
-                      .concat(g.nodes.filter((n) => n.kind === "decision").map((n) => line(n.title + " " + n.summary))),
-                    390
+                      .map((r) => line(r.finding, 110) + " (" + line(r.citations[0]!.ref, 50) + ") [" + shortRef("r", r.id) + "]")
+                      .concat(
+                        g.nodes
+                          .filter((n) => n.kind === "decision")
+                          .map((n) => line(n.title + " " + n.summary, 120) + " [" + shortRef("n", n.id) + "]")
+                      ),
+                    430
                   ),
                   section(
                     "Tried & Rejected (Do Not Repeat)",
                     g.nodes
                       .filter((n) => n.kind === "dead_end" || ["parked", "dead_end"].includes(n.status))
-                      .map((n) => line(n.title, 65) + " — " + line(n.outcomeReason || n.summary, 100)),
-                    320
+                      .map((n) => line(n.title, 60) + " — " + line(n.outcomeReason || n.summary, 90) + " [" + shortRef("n", n.id) + "]"),
+                    330
                   ),
                   section(
                     "Remaining Tasks (Unblocked First)",
-                    tasks.map((n) => "[ ] " + line(n.title, 85) + " (node:" + n.id + (ready.has(n.id) ? "" : ", blocked") + ")"),
-                    350
+                    tasks.map((n) => "[ ] " + line(n.title, 85) + " [" + shortRef("n", n.id) + "]" + (ready.has(n.id) ? "" : " (blocked)")),
+                    320
                   ),
                   section(
                     "Pinned Sources",
@@ -210,13 +221,13 @@ const make = Effect.gen(function* () {
                           (s.kind === "note" ? s.title : s.title === s.ref ? s.ref : s.ref + " " + s.title)
                       )
                     ),
-                    220
+                    200
                   )
                 ].join("\n")
               ),
-              3040
+              2990
             ) +
-            '\n## Deep Recall (CLI)\nagentdesk research "<query>" · agentdesk timeline --limit 10 · agentdesk note "<finding>" --cite <file:line>\n'
+            '\n## Deep Recall (CLI)\nagentdesk research "<query>" · agentdesk timeline --limit 10 · agentdesk show <r:id|b:id|n:id> · agentdesk note "<finding>" --cite <file:line>\n'
           return {
             path,
             context: {

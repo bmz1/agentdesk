@@ -1,9 +1,16 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export interface StoredCitation {
-  readonly kind: "file" | "commit" | "url" | "session" | "source"
+  readonly kind: "file" | "commit" | "url" | "session" | "source" | "memory"
   readonly ref: string
   readonly excerpt?: string
+  readonly symbol?: string
+}
+
+/** Hash of a cited file region: the whole file when `lines` is 0. `missing` records a deleted file. */
+export interface StoredCitationHash {
+  readonly hash: string
+  readonly lines: number
 }
 
 export interface StoredStewardUsage {
@@ -112,7 +119,13 @@ export const researchItems = sqliteTable(
     citations: json<Array<StoredCitation>>("citations").notNull(),
     sourceHarness: text("source_harness"),
     sourceSessionId: text("source_session_id"),
-    fileStamps: text("file_stamps"),
+    /** JSON array, one entry per citation: the content hash of the cited lines, or null when not hashable. */
+    citationHashes: json<Array<StoredCitationHash | null>>("citation_hashes"),
+    validFrom: ts("valid_from"),
+    invalidatedAt: ts("invalidated_at"),
+    supersededBy: text("superseded_by"),
+    invalidationReason: text("invalidation_reason"),
+    verifiedAt: ts("verified_at"),
     stale: integer("stale", { mode: "boolean" }).notNull().default(false),
     createdAt: ts("created_at").notNull(),
     updatedAt: ts("updated_at").notNull()
@@ -220,6 +233,8 @@ export const timelineEvents = sqliteTable(
     title: text("title").notNull(),
     detail: text("detail").notNull().default(""),
     citations: json<Array<StoredCitation>>("citations").notNull(),
+    /** Set when consolidation collapsed this event into the summary event with this id. */
+    summaryId: integer("summary_id"),
     at: ts("at").notNull()
   },
   (t) => [index("timeline_project_idx").on(t.projectId, t.id)]
@@ -229,3 +244,22 @@ export const settings = sqliteTable("settings", {
   key: text("key").primaryKey(),
   value: json<unknown>("value").notNull()
 })
+
+export const briefItems = sqliteTable(
+  "brief_items",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    helpful: integer("helpful").notNull().default(0),
+    harmful: integer("harmful").notNull().default(0),
+    createdAt: ts("created_at").notNull(),
+    updatedAt: ts("updated_at").notNull(),
+    removedAt: ts("removed_at"),
+    removedReason: text("removed_reason")
+  },
+  (t) => [index("brief_items_project_idx").on(t.projectId, t.removedAt, t.sortOrder)]
+)

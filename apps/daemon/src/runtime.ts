@@ -8,6 +8,7 @@ import { Steward } from "./services/steward"
 import { Graph } from "./services/graph"
 import { Timeline } from "./services/timeline"
 import { Research } from "./services/research"
+import { Memory } from "./services/memory"
 import { ContextCompiler } from "./services/context-compiler"
 import { Database } from "./services/database"
 import { HarnessSettings } from "./services/harness-settings"
@@ -32,6 +33,7 @@ export const makeAppLayer = (config: DaemonConfigShape, options: AppLayerOptions
   const core = Layer.mergeAll(
     Graph.layer,
     Research.layer,
+    Memory.layer,
     Timeline.layer,
     ProjectsLive,
     WorkspacesLive,

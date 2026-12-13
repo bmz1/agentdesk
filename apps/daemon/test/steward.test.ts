@@ -9,13 +9,13 @@ import { makeRepo, startTestDaemon } from "./helpers"
 it("serializes read-only jobs and applies validated patches atomically", async ({ onTestFinished }) => {
   const item = { title: "Fact", finding: "result", citations: [{ kind: "file", ref: "README.md" }] }
   const patches = [
-    { brief: "bad", upsertResearch: [{ ...item, citations: [] }] },
+    { briefOps: [{ op: "add", text: "bad" }], upsertResearch: [{ ...item, citations: [] }] },
     {
-      brief: "rollback",
+      briefOps: [{ op: "add", text: "rollback" }],
       upsertNodes: [{ kind: "task", title: "Oops" }],
       addEdges: [{ fromNodeId: "missing", toNodeId: "no", relation: "blocks" }]
     },
-    { brief: "new", upsertNodes: [{ kind: "task", title: "Good" }], upsertResearch: [item] },
+    { briefOps: [{ op: "add", text: "new" }], upsertNodes: [{ kind: "task", title: "Good" }], upsertResearch: [item] },
     { upsertResearch: [item] }
   ]
   let active = 0,
@@ -65,7 +65,7 @@ it("runs agy with stdin, scoped permissions and plan mode", async ({ onTestFinis
     `#!/bin/sh
 printf '%s\\n' "$@" > args
 cat > prompt
-echo '{"brief":"From Antigravity"}'
+echo '{"briefOps":[{"op":"add","text":"From Antigravity"}]}'
 `,
     { mode: 0o755 }
   )

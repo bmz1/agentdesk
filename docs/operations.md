@@ -1,82 +1,68 @@
 # Operations
 
 ## Install
+
 ```bash
-pnpm install
-pnpm --filter @agentdesk/daemon build        # → apps/daemon/dist/main.js
-pnpm --filter @agentdesk/desktop build       # → apps/desktop/out
+bun install --frozen-lockfile
+bun run build      # apps/web/dist, apps/daemon/dist/main.js, apps/cli/dist/agentdesk
 ```
+
+Run the daemon with `bun run dev:daemon` while developing, or `node apps/daemon/dist/main.js`. Put `apps/cli/dist/agentdesk` on the `PATH` your harnesses use, because their hooks call it.
 
 ### Persistence
-By default the desktop app starts the daemon as a **detached background process**. Agent work continues when the window closes. It stops if the daemon is killed, on logout, or on reboot, and the UI says so. For real persistence, install the per-user service:
+
+To keep the daemon running across logins, install the per-user service:
 
 ```bash
-pnpm --filter @agentdesk/daemon install-service              # macOS launchd or Linux systemd --user
-pnpm --filter @agentdesk/daemon install-service --uninstall
+cd apps/daemon
+bun run install-service              # macOS launchd or Linux systemd --user
+bun run install-service --uninstall
 ```
 
-The service runs with `AGENTDESK_PERSISTENT=1`. The desktop app uses the running service automatically.
+The service runs with `AGENTDESK_PERSISTENT=1`.
 
-## Releases
-Desktop installers are built with electron-builder. `pnpm package:desktop` builds the daemon and desktop, stages them in `apps/desktop/build/app`, and writes installers for the current OS to `apps/desktop/release` (pass `-- --linux dir` for an unpacked build). The packaged app runs its bundled daemon on Electron's Node (`ELECTRON_RUN_AS_NODE`) from `app.asar.unpacked/daemon`, with `workflows/` and `prompts/` in the app's resources directory.
+## Harnesses
 
-To publish a release, bump `version` in `apps/desktop/package.json`, merge, then push a matching tag:
-
-```bash
-git tag v0.2.0 && git push origin v0.2.0
-```
-
-`.github/workflows/release.yml` packages macOS (dmg and zip, arm64 and x64) and Linux (AppImage and deb, x64), then creates a **draft** GitHub release with the installers and generated notes; publish it from the Releases page. A tag that does not match the app version fails the run. Running the workflow manually builds the installers as workflow artifacts without a release.
-
-### Auto-update
-Installed builds check this repository's GitHub releases 15 seconds after launch and every 4 hours (electron-updater, using `latest-mac.yml` / `latest-linux.yml` uploaded with each release). A newer version downloads in the background; the app then offers **Restart** in a toast and in Settings → Updates, and never installs silently on quit. Installing stops the background daemon the app started (after confirming if agent sessions or runs are active) so the new version starts its own; a supervised `install-service` daemon is left running. Only published releases are offered, so a draft rolls out when you publish it.
-
-Updates work for the macOS app, the AppImage and the deb package (the deb update asks for an admin password). **macOS can only update signed builds**: unsigned builds show the error in Settings → Updates with a link to download the release manually.
-
-macOS builds are signed with a Developer ID when the repository has the `CSC_LINK` and `CSC_KEY_PASSWORD` secrets (a base64 `.p12` and its password); without them they are only ad-hoc signed. Add `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` to notarize. Unsigned downloads are quarantined by Gatekeeper; clear that with `xattr -dr com.apple.quarantine /Applications/AgentDesk.app`.
-
-## Harness login
 | Harness | Install | Login |
 | --- | --- | --- |
-| Claude Code | `npm i -g @anthropic-ai/claude-code` | `claude` (interactive login) |
+| Claude Code | `npm i -g @anthropic-ai/claude-code` | `claude` |
 | Codex | `npm i -g @openai/codex` | `codex login` |
 | OpenCode | `npm i -g opencode-ai` | `opencode auth login` |
+| Antigravity | the `agy` binary | interactive login |
 
-Settings → Agent harnesses shows detected versions. Verify end to end with `AGENTDESK_SMOKE=claude pnpm test:smoke`.
-
-**Provider terms:** use each harness with its official login, in your own interactive user context, and only with providers and accounts your organization has approved for the code involved.
+The companion's settings page shows what the daemon detects. Use each harness with its official login, in your own user context, and only with providers your organization approves for the code involved.
 
 ## Configuration (environment variables)
+
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGENTDESK_HOME` | `~/.agentdesk` | Data dir (DB, token, worktrees, artifacts, logs) |
-| `AGENTDESK_PORT` | `4317` | API port (`0` = ephemeral) |
-| `AGENTDESK_MAX_RUNS` / `AGENTDESK_MAX_RUNS_PER_PROJECT` | `3` / `2` | Workflow concurrency |
-| `AGENTDESK_SANDBOX_CMD` | unset | Sandbox prefix (JSON array); required for `unrestricted` mode |
-| `AGENTDESK_RETENTION_DAYS` | `90` | Transcript retention for ended sessions |
-| `AGENTDESK_WORKFLOWS_DIR` / `AGENTDESK_PROMPTS_DIR` | repo `workflows/`, `prompts/` | Workflow sources |
-| `AGENTDESK_ALLOWED_ORIGINS` | — | Extra allowed UI origins |
-| `AGENTDESK_{CLAUDE,CODEX,OPENCODE}_BIN` | PATH lookup | Harness binary overrides |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL (e.g. `http://127.0.0.1:4318`); enables trace, log and metric export |
+| `AGENTDESK_HOME` | `~/.agentdesk` | Data directory (database, token, worktrees, logs) |
+| `AGENTDESK_PORT` | `4317` | API port (`0` picks a free port) |
+| `AGENTDESK_RETENTION_DAYS` | `90` | Retention for ended observed sessions and Steward runs |
+| `AGENTDESK_CONSOLIDATE_AFTER_DIGESTS` | `10` | Run `consolidate` after this many digests (`0` disables) |
+| `AGENTDESK_CONSOLIDATE_IDLE_MINUTES` | `30` | Run `consolidate` when a project with new digests is idle this long (`0` disables) |
+| `AGENTDESK_ALLOWED_ORIGINS` | none | Extra allowed UI origins, comma-separated |
+| `AGENTDESK_WEB_DIR` | built `apps/web/dist` | Companion bundle to serve |
+| `AGENTDESK_SANDBOX_CMD` | unset | Command prefix confining harness processes (JSON array) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL; enables trace export |
 
 ## Files
+
 ```
 ~/.agentdesk/
-  agentdesk.db (+ -wal/-shm)   SQLite, WAL mode
+  agentdesk.db (+ -wal/-shm)   SQLite in WAL mode
   token, daemon.json, daemon.lock
-  worktrees/<project>/<ticket>-<id>/   one per ticket or thread, and per workflow run (set up by the project's setup script)
-  artifacts/<runId>/                   plans, reviews, check logs
-  logs/daemon.log                      JSON lines, redacted, rotated at 10 MB
+  worktrees/                   worktrees AgentDesk allocates for nodes
+  daemon.log                   JSON lines, redacted
+<repo>/.agentdesk/context.md   generated per worktree, read only, Git-excluded
 ```
 
-## Recovery behaviour
-- **UI closed:** nothing happens to agents.
-- **Daemon restarted or crashed:** live sessions become `interrupted`, and a follow-up resumes the provider conversation. In-flight workflow runs become `interrupted`; press **Resume** to re-run the interrupted step as a new attempt. Approval gates that were waiting stay waiting. PR creation reuses an existing PR for the branch.
-- **Threads from before read-only mode was removed** (migration 7): a conversation that ran in the main checkout cannot resume there, so a follow-up to it is refused. Start a new session from the thread instead. It uses the worktree the agent already created and AgentDesk adopted, or a new one.
-- **Setup script failed:** the session shows the script's output as its first step and ends `failed`. Fix the script under the project's settings and start the agent again; the worktree is kept and set up again.
-- **Worktree cleanup** refuses to remove uncommitted changes unless you force it. The branch is always kept.
+## Migrations
+
+Migrations run when the daemon starts. Migration 4 (`itemized_memory`) splits each existing brief into one brief item, starts every finding's validity at its creation time, and replaces file metadata stamps with content hashes. Existing findings get their hash baseline on the first staleness check, so restart the daemon before relying on stale flags.
 
 ## Troubleshooting
-- *"Another AgentDesk daemon is already using …"*: a daemon already runs for this data dir. Check `daemon.json` for its pid.
-- *Harness shows "not installed"*: the daemon's PATH differs from your shell's. Set `AGENTDESK_*_BIN` or the service's PATH.
-- *Packaged Electron:* the daemon is started with the system `node` so that the native `better-sqlite3` matches Node's ABI.
+
+- *"Another AgentDesk daemon is already using …"*: a daemon already runs for this data directory. Check `daemon.json` for its pid.
+- *A harness shows "not installed"*: the daemon's `PATH` differs from your shell's. Start the daemon from your shell or set the service's `PATH`.
+- *No digests happen*: check that `agentdesk` is on the harness's `PATH` and that `agentdesk init` ran in that checkout. Trivial turns (fewer than two assistant turns without tool activity) are skipped by design.
