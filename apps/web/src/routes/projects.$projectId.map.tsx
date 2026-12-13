@@ -1,7 +1,19 @@
 import type { ObservedSession, ProjectNode, ResearchItem } from "@agentdesk/contracts"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { BookOpen, CheckCircle2, Circle, FlaskConical, GitFork, Lightbulb, MousePointer2, Target, Terminal, XCircle } from "lucide-react"
+import {
+  BookOpen,
+  CheckCircle2,
+  Circle,
+  FlaskConical,
+  GitFork,
+  Lightbulb,
+  MousePointer2,
+  RefreshCw,
+  Target,
+  Terminal,
+  XCircle
+} from "lucide-react"
 import { useReducer } from "react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
@@ -166,6 +178,7 @@ function Inspector({
       </h3>
       <div className="space-y-2 wrap-anywhere">
         <Badge tone="accent">{kindOf(item).replace("_", " ")}</Badge>
+        {node?.externalRef && <span className="ml-2 font-mono text-[11px] text-fg-muted">{node.externalRef}</span>}
         <h2 className="text-base leading-snug font-semibold">{item.title}</h2>
         {"finding" in item ? (
           <>
@@ -247,6 +260,16 @@ function MindMap() {
   const { data: research = [] } = useQuery(q.research(id))
   const { data: sessions = [] } = useQuery(q.sessions(id))
   const { data: brief = [] } = useQuery(q.brief(id))
+  const { data: beads } = useQuery(q.beads(id))
+  const qc = useQueryClient()
+  const syncing = useMutation({
+    mutationFn: () => api.syncBeads(id),
+    onSuccess: (r) => {
+      toast.success("Beads synced · " + (r.created + r.updated + r.removed + r.edges) + " changes")
+      void qc.invalidateQueries({ queryKey: ["projects", id] })
+    },
+    onError: (e) => toast.error(e.message)
+  })
   const [selected, dispatch] = useReducer((_: string, a: { type: "select"; id: string }) => a.id, "")
   if (!graph) return <p>{error?.message ?? "Loading map…"}</p>
   const { cards, paths, width, height } = layout(graph, research)
@@ -293,6 +316,18 @@ function MindMap() {
               <Badge title={new Date(check.startedAt).toLocaleString()} tone={check.testStatus === "passed" ? "success" : "danger"}>
                 Last checks {check.testStatus}
               </Badge>
+            )}
+            {beads?.available && (
+              <Button
+                variant="outline"
+                className="h-7"
+                disabled={syncing.isPending}
+                onClick={() => syncing.mutate()}
+                title="Tasks and dependencies come from Beads; pull the latest from bd ready"
+              >
+                <RefreshCw className={syncing.isPending ? "animate-spin" : undefined} />
+                Sync Beads
+              </Button>
             )}
             <span className="text-xs text-fg-muted">
               {graph.nodes.length} nodes · {research.length} {research.length === 1 ? "finding" : "findings"}

@@ -51,6 +51,7 @@ export const TimelineEventKind = Schema.Literals([
   "variant_decided",
   "commit_landed",
   "task_updated",
+  "tasks_synced",
   "context_compiled",
   "steward_run",
   "brief_updated",

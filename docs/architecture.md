@@ -1,101 +1,130 @@
 # Architecture
 
+AgentDesk is a local companion for the coding agents you already run in a terminal (Claude Code, Codex, OpenCode, Antigravity). It does not run your sessions. It watches them through hooks, keeps the project's memory, and hands every agent a short, current briefing. See [REWRITE.md](../REWRITE.md) for the product plan and [memory.md](memory.md) for the memory model.
+
 ## Runtime topology
 
-- **Daemon** (`apps/daemon`) is the only component that owns state and processes. It owns SQLite, agent subprocesses, workflow execution and recovery. It listens on `127.0.0.1` only and writes `~/.agentdesk/daemon.json` (URL, token, pid) for discovery. Only one daemon can run per data directory; this is enforced by `daemon.lock`.
-- **Electron main** (`apps/desktop/src/main`) creates the window and exposes a narrow preload bridge (connection info, open http(s) links, reveal path, pick directory). It starts the daemon detached if none is running, and never owns agents.
-- **Renderer** is a static Vite SPA. TanStack Router provides file-based routes with typed search params for filters and tabs, TanStack Query holds server state, and Zustand holds transient UI state only.
+```
+terminal agents ──hooks──▶ agentdesk hook ──POST /hooks/ingest──┐
+agentdesk CLI / MCP (stdio) ─────────── HTTP ───────────────────┤
+browser companion (apps/web) ───── HTTP + SSE /events ──────────┤
+                                                                ▼
+                         daemon (127.0.0.1, one per data dir)
+              SQLite (WAL) · Steward runs · worktrees · context.md
+                                                                │
+                           optional: bd / br (Beads) ◀──────────┘
+```
 
-## Effect v4 usage
+- **Daemon** (`apps/daemon`) owns all state: SQLite, Git worktrees, the Steward's headless harness runs and the compiled `.agentdesk/context.md` files. It listens on `127.0.0.1` only, writes `~/.agentdesk/daemon.json` (URL, token, pid) for discovery, and takes `daemon.lock` so only one daemon runs per data directory. It also serves the built companion from `apps/web/dist`.
+- **CLI** (`apps/cli`) is the main entry point: `init`, `hook`, `intake`, `brief`, `research`, `note`, `show`, `timeline`, `pin`, `source`, `refresh`, `sync`, `fork`, `launch`, `decide`, `compare`, `decompose`, `consolidate`, `status`, `skill`, `ui` and `mcp`. Exit codes are stable. `agentdesk mcp` is a stdio MCP server that exposes search, timeline, get-by-ref and the brief to any harness.
+- **Companion** (`apps/web`) is a Vite SPA with TanStack Router and Query. It has four views (map, research, timeline, compare) and the context intake bar. Server state is held only in the Query cache, and `/events` change notices invalidate it.
 
-The daemon is an Effect application end to end; Hono is only the transport.
+## Effect v4 in the daemon
 
-| Concern | How |
-| --- | --- |
-| Services | `Context.Service` classes, implementations returned with `Service.of`, wired as `Layer`s (`runtime.ts`). Infrastructure services carry a `static layer`. |
-| Composition root | `server.ts` resolves config with `Config`, builds one `ManagedRuntime` from the app `Layer`, and disposes it on shutdown (closing every scope: agent processes, pollers, run executors). |
-| HTTP bridge | Each Hono handler is one Effect run on the runtime (`http/respond.ts`): services via `Service.use`, bodies decoded with `Schema`, a server span per route, interruption on client disconnect (`AbortSignal`). |
-| Errors | All expected failures are `Schema.TaggedError`s (`NotFound`, `BadRequest`, `Conflict`, `DbError`, `HarnessError`, `GitError`, `PullRequestError`, `WorkflowValidationError`, `SchemaError`), unioned as `AppError` and mapped to HTTP by an exhaustive `switch` (`toHttpError`): adding an error without a mapping is a compile error. Defects are logged with their `Cause` and become 500s. The workflow engine is fully typed (`StepError`); typed step failures become failed attempts that feed retries. |
-| Processes | Agent harnesses and short commands run through `effect/process` (`ChildProcess` + `ChildProcessSpawner`, Node implementation from `@effect/platform-node`): detached process groups, SIGTERM→SIGKILL escalation on scope close. Services capture the spawner in their layer, so their interfaces stay free of it. |
-| Concurrency | Session consumers are supervised in `FiberMap`s. The workflow scheduler admits runs FIFO through a per-project `Semaphore` and then a global one, executors in a `FiberMap` (cancel = remove). Codex prompts flow through a `Queue` drained by a scoped turn-loop fiber; mock turns live in a `FiberHandle` so interrupt is real fiber interruption. |
-| Time | All timestamps come from `Clock` (`util.nowIso`); retention is a `Schedule`, so tests drive them with `TestClock`. |
-| Config & secrets | `Config.all` over the environment (validated ints/ports, options, defaults); the API token is `Redacted` across service boundaries. |
-| Caching | Harness detection uses `Cache` with a 5 minute TTL. |
-| Observability | `Effect.fn("Service.method")` spans with domain attributes (ticketId, runId, stepId, sessionId, harness, outcome, exitCode, prUrl…), a long-lived `AgentSession` span per process, and HTTP/SSE server spans. Exported over OTLP (`effect/observability`) when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; logs go to a redacted JSON-lines file. |
-| Testing | `@effect/vitest`: `it.effect` (with `TestClock`), `it.live`, `layer(...)`; the real app `Layer` is built per test on a temp dir (`test/support.ts`); a recording tracer asserts the span tree. |
+Hono is only the transport. Every handler runs one Effect on a `ManagedRuntime` (`http/respond.ts`): it decodes bodies with `Schema`, opens a span per route, and maps tagged errors (`NotFound`, `BadRequest`, `Conflict`, `DbError`, `GitError`, `HarnessError`) to HTTP statuses.
 
-### Service graph
+Services are `Context.Service` classes with a `static layer`, composed in `runtime.ts`:
 
 ```
-DaemonConfig · NodeServices (ChildProcessSpawner…) · Observability
+DaemonConfig · NodeServices (ChildProcessSpawner) · Observability
  └─ Database (better-sqlite3, WAL, migrations) · Notices (PubSub)
-     └─ EventLog · Activity · CredentialStore
-         └─ Projects · Tickets · Approvals · Workspaces · Harnesses · Maintenance
-             └─ Sessions
-                 └─ Workflows
+     └─ HarnessSettings · Limits
+         └─ Graph · Research · Memory · Sources · Timeline · Projects · Workspaces · Harnesses · Maintenance
+             └─ ContextCompiler · Beads
+                 └─ Steward · Variants
+                     └─ Observer · Intakes
 ```
 
-## Harness layer
+- **One transaction per write.** `projectStore` runs a synchronous better-sqlite3 transaction and then publishes change notices by topic. The Steward applies a whole patch in one transaction, so one bad reference rolls back all of it.
+- **Processes.** Harness runs and short commands (`git`, test commands, `bd`) go through `effect/process`. That gives detached process groups and SIGTERM, then SIGKILL, when a scope closes. Services capture the spawner in their layer, which keeps it out of their interfaces.
+- **Serialization.** Steward runs are serialized per project by a `Semaphore`. Background loops, such as idle consolidation and transcript polling, are `forkScoped` and stop with the runtime.
+- **Observability.** `Effect.fn("Service.method")` spans are exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Logs go to a redacted JSON-lines file.
 
-`HarnessAdapter.start/resume` returns a `HarnessSession` bound to a `Scope`. Closing the scope kills the harness process group. Every adapter normalizes its native protocol into the canonical `AgentEvent` union (`packages/contracts/src/agent-events.ts`):
+## Observing sessions
 
-| Harness | Transport | Approvals | Interrupt | Resume |
-| --- | --- | --- | --- | --- |
-| Claude Code | `claude -p --input-format/--output-format stream-json`, stdio | `control_request can_use_tool` (`--permission-prompt-tool stdio`) | control `interrupt` | `--resume <session_id>` |
-| Codex | `codex app-server` JSON-RPC over stdio | server requests `item/*/requestApproval` | `turn/interrupt` | `thread/resume` |
-| OpenCode (2.x) | private `opencode serve --stdio` per session (loopback, fresh password), `@opencode/client/effect` for calls, SSE `/api/event` decoded leniently | `permission.asked` → `permission.reply` on the asking session (a subagent's own) | `session.interrupt` | existing session id, permission rules re-applied |
+`agentdesk init` installs harness hooks that call `agentdesk hook`. The hook posts a `HookIngestBody` to `/hooks/ingest`, and the `Observer` service handles it:
 
-No adapter parses terminal output.
+1. It resolves the project from the session's `cwd` (`Projects.forCwd`, which covers worktrees) and upserts an `observed_sessions` row. The row records the branch and is attributed to a node when the cwd is that node's worktree.
+2. It recompiles `.agentdesk/context.md` for that worktree. The compiler refuses to write the file if Git tracks it.
+3. At session end or before a compaction, it queues a `digest` Steward run. That run reads the transcript from the session's last digest cursor (`transcript.ts`). Repositories that opted in are also polled for new commits.
 
-The bridge normalizes the same features across all three:
+No adapter parses terminal output. Hook events and transcript files are the only inputs.
 
-| Feature | Claude Code | Codex | OpenCode |
-| --- | --- | --- | --- |
-| Questions (`approval.requested` with `kind: "question"`) | `AskUserQuestion` permission request, answered in `updatedInput.answers` (keyed by question text) | `item/tool/requestUserInput`, answered `{answers: {id: {answers}}}` | `form.created`, one question per field, answered with `session.form.reply` (option values, typed values) |
-| Allow for the session (`scope: "session"`) | the request's `permission_suggestions` as `updatedPermissions` | `acceptForSession` (`approved_for_session` on legacy requests) | reply `always` |
-| Plan (`plan.updated`) | `TodoWrite`, or `TaskCreate`/`TaskUpdate` | `turn/plan/updated` | the todo tool's input |
-| Turn usage | `result.usage`; cost is the change in the cumulative `total_cost_usd` | difference of `thread/tokenUsage/updated` totals; no cost | sum of the turn's `session.step.ended` tokens and cost |
-| Rate limits (`rate_limit`) | `rate_limit_event` (5-hour, weekly) | `account/rateLimits/read` + `account/rateLimits/updated` | not reported |
-| Plan mode | `--permission-mode plan` | read-only sandbox with approval policy `never` (plan mode is not settable over app-server) | no plan agent in 2.x: edit and shell rules denied (their tools are hidden) |
-| Accept edits | `--permission-mode acceptEdits` | read-only sandbox + `on-request`; AgentDesk approves edit requests itself, writing commands still ask | `edit` rule allowed |
-| Effort | `--effort` (restart to change) | per turn | model reference `variant`, switched with `session.switchModel` |
+## The Steward
 
-Adapters declare these as `HarnessCapabilities` (in `/harnesses/detect`), so the UI explains approximations instead of pretending. Requests a harness sends that AgentDesk does not serve are answered at once with an error (Claude `control_request`s other than `can_use_tool`, unknown Codex server requests) so an agent never waits on them. OpenCode events of types AgentDesk doesn't know are skipped; the typed client's own event stream is not used, because one unknown event type would end it. A Codex interrupt sent before `turn/start` has returned a turn id is held and sent as soon as the id arrives.
+The Steward is a read-only, headless run of a configured harness: plan permission mode, every approval denied, and a cheap model by default for digests. Its input is a JSON evidence bundle:
 
-`rate_limit` events are account-wide: the `Limits` service keeps the newest per harness (`GET /limits`, pushed as `limits` notices) and they never enter a transcript. Sessions carry `plan` (done/total/current step of the latest `plan.updated`) and `usage` (summed over `turn.completed`; input counts cached reads), loaded from the event log once and then kept current as events are recorded.
+- the compiled context
+- the graph
+- the brief as items with refs
+- the job's own evidence, such as a transcript delta, a Git diff and test output, sources with their previous snapshots, variant facts and diffs, or consolidation candidates
 
-## Event pipeline
+It must return only a `StewardPatch`, which is decoded with `onExcessProperty: "error"`.
 
-```
-native protocol → adapter normalizer → AgentEvent
-  → redact → Schema-validate → SQLite append (monotonic id) → PubSub
-  → SSE GET /sessions/:id/events?after=<id>
-```
+| Job | Trigger | May change |
+| --- | --- | --- |
+| `assemble` | context intake | brief, nodes, edges, research, sources (references resolved through MCP) |
+| `digest` | session end, pre-compact, `agentdesk sync` | brief ops, nodes, edges, research, timeline |
+| `reconcile` | `agentdesk sync` | node status against Git and the project's test command; cannot mark work done while tests fail |
+| `refresh_sources` | `agentdesk refresh` | snapshots of pinned sources; a changed snapshot with a summary becomes a drift alert |
+| `consolidate` | every N digests, idle time, `agentdesk consolidate` | merge or retire research, prune harmful brief items, summarize old timeline events; never the graph |
+| `decompose` | `agentdesk decompose <node>` | only new task/exploration nodes under the target, with `depends_on` edges from them |
+| `compare` | `agentdesk compare <a> <b>…` | one stored comparison; never the graph or brief |
 
-A subscription registers on the PubSub *before* it reads history, then drops live events whose ids are at or below the last replayed id. That gives replay with no gaps and no duplicates. The client dedupes by id and reconnects from the last id it saw. Change notices go out on `GET /events`. Most are coarse and drive TanStack Query invalidation; a `sessions` notice carries the whole updated session (state, `lastEventId`, `statusDetail`, `preview`), which the renderer writes into every cached list in place (`upsertSession`), so state changes reach the screen without a refetch. The daemon publishes one per state change, status-line change or preview change; streamed tokens only count when they change the line, so streaming stays quiet. After a reconnect the renderer invalidates everything once, because notices sent while disconnected are lost.
+Each job's limits are enforced in `steward.ts` before anything is written, not left to the prompt.
 
-Transcripts open end first: the renderer fetches the newest page (`GET /sessions/:id/history?tail=2000`), draws it, then attaches the live stream after its last id. Older pages come from `?tail=2000&before=<id>` and are folded in by rebuilding the transcript from the full event list.
+## Memory and context
 
-A turn's end is ordered: post-turn work (ready-for-review), then the `turn.completed` event, then the `idle` state, under a per-session lock shared with live prompts. Whoever sees `idle` has already seen the turn end, and a prompt sent in reaction cannot interleave with it.
+The memory model is described in [memory.md](memory.md). In short:
 
-## Sessions
+- The **Living Brief** is a list of `brief_items`, edited by add, update, remove and mark operations.
+- **Research** findings carry validity windows (`valid_from`, `invalidated_at`, `superseded_by`) and content hashes of the lines they cite, so a finding goes stale when the code it cites changes.
+- Every item has a short ref (`b:`, `r:`, `n:`) that `agentdesk show` and the MCP server open.
 
-The `Sessions` service owns live harness sessions in daemon scopes. A UI disconnect has no effect on them. Every session runs in an AgentDesk worktree, never the main checkout. An ad-hoc session takes the worktree's single-writer lock. A worktree whose project setup script has not yet succeeded (`workspaces.setup_state = pending`) runs it first: the session answers `starting` at once and boots in the background, recording the script as a `tool.started`/`tool.completed` pair. A failure fails the session and leaves the worktree pending, and a stop during setup cancels it. Workflow runs run the same script while `preparing`. Approvals are persisted, routed back to the harness, and expired if the process dies. On startup, sessions left live are marked `interrupted`; orphaned harness processes are terminated after a pid and command check. A follow-up prompt resumes the provider conversation in a new process. **Resuming a conversation does not resume the original process.**
+`ContextCompiler` writes a size-capped `.agentdesk/context.md` into the main checkout and each worktree. It contains the brief, drift alerts, the current node and its prerequisites, sibling variants, current research and recent timeline events, each section with its own budget.
 
-## Workflow durability
+## Variants
 
-A fiber is not a workflow. A run's state lives in `workflow_runs` and `step_runs`:
+`Variants.fork` creates a `variant` node beside its source, adds a `forked_from` edge, and allocates a Git worktree from the source's base commit. `launch` runs the project setup script once, then starts the native harness in that worktree with `AGENTDESK_PROJECT` and `AGENTDESK_NODE` set, so the session's hooks attribute back to the variant. `compare` builds `VariantFacts` from Git (changed files, overlap, the latest test status), and the Steward turns them into a criteria table. `decide` records merge, park or dead end, and park and dead end require a reason.
 
-1. `nextAction(plan, attempts)` is a pure function that decides whether to run, wait, complete or fail.
-2. Each attempt is claimed by inserting a `step_run` with a unique idempotency key (`run:step:attempt`) *before* any side effects.
-3. Approval gates set the run to `waiting_for_approval` and end the executor fiber, so no scheduler slot is held. The decision re-queues the run.
-4. On startup, in-flight runs and steps are marked `interrupted`. Resuming re-runs the interrupted step as a new attempt. PR creation is idempotent because it looks up an existing PR for the branch first.
-5. Runs pin `(workflowId, version)`. Definitions are immutable per version.
+## Optional Beads integration
 
-The scheduler is FIFO with a global cap (`AGENTDESK_MAX_RUNS`, default 3) and a per-project cap (`AGENTDESK_MAX_RUNS_PER_PROJECT`, default 2).
+`services/beads.ts` is the only code that knows about [Beads](https://github.com/steveyegge/beads). It is on when all three of these hold:
+
+- the project's `beads_mode` is not `off`
+- `<repo>/.beads/` exists
+- `bd` (or the Rust port `br`) is on `PATH`
+
+`beads_mode: enabled` turns a missing tool into an error. The default, `auto`, skips silently.
+
+- **Beads owns tasks.** `bd list --all --json` and `bd ready --json` are mirrored into `project_nodes` as nodes with `external_ref = 'beads:<id>'`. Epics become goals, decisions become decisions and everything else becomes a task. Statuses map like this: closed becomes done, in progress becomes active, deferred becomes parked, ready becomes ready, and anything else is open. Blocking dependencies become `depends_on` edges, and parent-child links become `parent` edges.
+- **AgentDesk owns everything else.** Research, sources, drift, comparisons, sessions, timeline and brief stay in SQLite, and nothing is written into `.beads/`. A sync touches only `beads:` nodes and edges whose two ends are both `beads:` nodes. An issue that disappears from Beads parks its node instead of deleting it, so citations and research attached to the node survive.
+- **Write-back.** `reconcile` and `decompose` pull from Beads before they plan. After the patch commits, the task nodes and edges the run wrote go back to Beads:
+  - `bd create` for new tasks, with `--parent` when the parent is mirrored
+  - `bd close --reason` for tasks marked done, merged or dead end
+  - `bd dep add` for new dependencies between mirrored tasks
+
+  Then the daemon pulls again, so agents that run `bd ready` in a terminal see the change at once. A Beads failure is logged and never fails the Steward run.
+- **Surfaces.** The API has `GET /projects/:id/beads` and `POST /projects/:id/beads/sync`. `agentdesk sync` reports the Beads exchange, and the map has a Sync Beads button when Beads is available.
 
 ## Data model
 
-See `packages/db/src/schema.ts`. Key separations:
-- `tickets.status` is the work item's state, moved by the daemon as agents start, finish a turn and are followed up.
-- `activity_events` is the immutable audit trail and survives transcript retention pruning.
+See `packages/db/src/schema.ts` and `migrations.ts`, where migrations are append-only. The main tables:
+
+- `projects`
+- `project_nodes` and `node_edges`, the feature graph
+- `brief_items`
+- `research_items`, with FTS5
+- `pinned_sources`
+- `project_intakes`
+- `observed_sessions`
+- `timeline_events`
+- `steward_runs`
+- `comparisons`
+- `workspaces`, the worktrees
+
+`timeline_events` is the audit trail. Consolidation summarizes old events by pointing them at a summary event (`summary_id`) rather than deleting them.
+
+## Change notices
+
+Every write publishes coarse topics through `Notices`: graph, research, brief, timeline, steward, sessions, sources, intakes, comparisons and projects. `GET /events` streams them over SSE, and the companion invalidates matching TanStack Query keys. After a reconnect the companion invalidates everything once, because notices sent while it was disconnected are lost.

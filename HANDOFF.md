@@ -8,6 +8,12 @@
 - Phase 1 passed format, lint, typecheck, build and 80 tests. The compiled CLI was exercised against an isolated daemon, two Git worktrees and the mock Steward. Live authenticated provider runs remain unverified.
 - **Full architecture & roadmap:** See [REWRITE.md](REWRITE.md).
 
+### Phase 5: optional Beads adapter and docs
+
+- `services/beads.ts` mirrors `bd list --all --json` and `bd ready --json` into `beads:<id>` nodes and their `depends_on`/`parent` edges. It is on when `beads_mode` is not `off`, `.beads/` exists and `bd` or `br` is on PATH. Only mirrored nodes and edges between them are touched; a vanished issue parks its node.
+- `reconcile` and `decompose` pull first. After the patch commits, the run's new tasks, finished tasks and new dependencies go back through `bd create`/`bd close`/`bd dep add`, then the daemon pulls again. Beads failures are logged and never fail the run.
+- `GET /projects/:id/beads`, `POST /projects/:id/beads/sync`, `agentdesk sync` (JSON output is now `{ runs, beads }`) and a Sync Beads button on the map. `docs/architecture.md` is rewritten for the companion. No migration.
+
 ### Phase 4: variants, launch, compare, decompose
 
 - `POST /projects/:id/nodes/:node/fork` creates a `variant` node (sibling of the source, `forked_from` edge) with its own worktree on the source's base. `…/decide` records winner, park or dead end (reason required for the latter two). `…/launch` ensures the worktree, runs a pending setup script, recompiles context and returns the command and `AGENTDESK_PROJECT`/`AGENTDESK_NODE` variables; the CLI runs it, prints it (`--print-cmd`) or hands it to a terminal template (`--terminal`, `$AGENTDESK_TERMINAL`).
@@ -148,7 +154,7 @@ Add extension commands:
 - **Phase 2:** UI Context Intake box (`project_intakes` + Steward `assemble` pulling Jira/Confluence/Slack/GitHub via harness MCPs) + Companion Lens views (auto-laid-out Feature Mind Map, Unified Timeline, Research Vault & Pinned Sources, Context Preview, Unassigned Sessions tray).
 - **Phase 3:** On-demand `refresh_sources` + Drift Detection alerts.
 - **Phase 4:** POC/Variant forking (`agentdesk fork`, terminal-agnostic `agentdesk launch`), decision outcomes, and side-by-side comparison (`diff-viewer.tsx`).
-- **Phase 5:** Optional Beads (`bd`/`br`) adapter + docs refresh.
+- **Phase 5:** Optional Beads (`bd`/`br`) adapter + docs refresh (done).
 
 ---
 

@@ -102,13 +102,17 @@ agentdesk launch <node> [--harness codex] [--print-cmd] [--terminal "<template w
 agentdesk decide <node> --winner | --park "<reason>" | --dead-end "<reason>"
 agentdesk compare <node> <node> [...]
 agentdesk decompose <node>
-agentdesk sync                              # digest new activity, then reconcile
+agentdesk sync                              # digest new activity, reconcile, sync Beads tasks
 agentdesk consolidate
 agentdesk mcp                               # stdio MCP server: search, timeline, get, brief
 agentdesk ui
 ```
 
 Add `--json` to any command for machine-readable output. `agentdesk --help` lists exit codes, and `agentdesk skill` prints the instructions agents receive.
+
+## Optional: Beads
+
+If the repository has a `.beads/` directory and `bd` (or `br`) is on your `PATH`, AgentDesk mirrors Beads issues into the map as tasks with their dependencies. When the Steward decomposes a goal or reconciles finished work, it writes the change back with `bd create`, `bd close` and `bd dep add`, so agents running `bd ready` see it right away. Research, sources, sessions and the timeline never go into `.beads/`. Set the project's `beadsMode` to `off` to turn this off, or to `enabled` to make a missing `bd` an error. See [docs/architecture.md](docs/architecture.md#optional-beads-integration).
 
 ## What runs locally
 
